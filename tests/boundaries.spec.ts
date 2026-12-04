@@ -4,7 +4,7 @@ import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import SqliteSessionQuery from '@deepseek-ai/dsh-session-query-sqlite'
 import { createAgentMessage } from 'acp-harness/packages/subagent/subagent/src/continuation-messages.ts'
-import { literalClue, protectionGroups, safeSplitRanges } from '../src/boundaries.ts'
+import { literalClue, protectionGroups, renderSurfaceMap, safeSplitRanges } from '../src/boundaries.ts'
 import { protectedNodes, type SurfaceCapture } from '../src/protection.ts'
 import { preflightRegions } from '../src/regions.ts'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -57,7 +57,8 @@ it('real Loader/Loop maps the latest relay body, rejects a crossing range and co
     const notice = notices(f.agent.session)[0]!
     expect(body(notice.data)).toContain('latest_task_input (1 node): user "Parent relay task:')
     expect(body(notice.data)).not.toContain('sent a message:')
-    expect(body(notice.data)).toContain('B1 instructions (3 nodes)')
+    expect(body(notice.data)).not.toContain('Keep instruction alpha.')
+    expect(body(notice.data)).not.toContain('Keep instruction beta.')
     expect(body(notice.data)).toContain('New input/current entering Step is not in this pre-step Surface map and cannot be selected.')
     expect(body(notice.data)).not.toContain(task)
     const result = f.agent.session.snapshotEvents().find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'map-compress')!
@@ -87,7 +88,7 @@ it('real Loader/Loop maps the latest relay body, rejects a crossing range and co
 })
 
 it('real Loop submits tool-role split suggestions unchanged after their own returned diagnostic', async () => {
-  const input = { regions: [{ range: [{ text: 'Historical tool input A', role: 'user' as const }, { text: 'Historical result B boundary', role: 'tool' as const }], summary: 'Crossed instruction must not commit.' }] }
+  const input = { regions: [{ range: [{ text: 'Historical tool input A', role: 'user' as const }, { text: 'Historical result B boundary', role: 'tool' as const }], summary: 'Crossed developer message must not commit.' }] }
   let suggested: { range: TextEndpoint[]; summary: string }[] = []
   const f = await createLoopFixture([
     [{ type: 'tool-call', id: ToolCallId('split-tool-a'), name: 'historical_split_tool', arguments: '{"label":"A"}' }],
@@ -121,11 +122,11 @@ it('real Loop submits tool-role split suggestions unchanged after their own retu
   })
   try {
     await runTurn(f.agent, 'Historical tool input A')
-    f.agent.session.append('user/message', createUserMessage({
-      content: [{ type: 'text', text: 'Persistent instruction between completed tools.' }], source: { kind: 'user', form: 'instructions' },
-    }), { surfaceOp: 'append' })
+    f.agent.session.append('developer/message', { turn: 1, step: 2, message: createMessage({ role: 'developer',
+      content: [{ type: 'text', text: 'Developer rule between completed tools.' }], source: { kind: 'user' },
+    }) }, { surfaceOp: 'append' })
     await runTurn(f.agent, 'Historical tool input B')
-    await runTurn(f.agent, 'Current task: split around the persistent instruction.')
+    await runTurn(f.agent, 'Current task: split around the developer rule.')
     expect(f.agent.session.snapshotEvents().at(-1), JSON.stringify(f.agent.session.snapshotEvents().at(-1))).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
     const result = f.agent.session.snapshotEvents().find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'split-retry')!
     if (result.type !== 'tool/result') throw new Error('Missing retry result')
@@ -134,11 +135,11 @@ it('real Loop submits tool-role split suggestions unchanged after their own retu
     expect(facts.regions.map((item: { range: TextEndpoint[] }) => item.range)).toEqual(suggested.map(item => item.range))
     expect(f.agent.session.snapshotEvents().filter(event => event.type === 'compaction/summary')).toHaveLength(2)
     expect(f.adapter.requests).toHaveLength(7)
-    expect(body(f.agent.session.deriveMessages().find(message => body(message).includes('Persistent instruction between completed tools.'))!)).toContain('Persistent instruction')
+    expect(f.agent.session.deriveMessages().some(message => message.role === 'developer' && body(message) === 'Developer rule between completed tools.')).toBe(true)
   } finally { await f.ctx.fiber.dispose() }
 })
 
-it('uses one-block literal semantics, body-first relay clues, strict classes, and truthful nonunique/no-text clues', () => {
+it('uses body-first relay clues and lists only hard protection classes', () => {
   const session = Session.create(SessionId('literal-clues'))
   session.append('turn/start', { turn: 1 })
   const append = (text: string | null, instructions = false) => session.append('user/message', createUserMessage({
@@ -162,9 +163,7 @@ it('uses one-block literal semantics, body-first relay clues, strict classes, an
   expect(literalClue(surface, 5)).toMatchObject({ text_excerpt: 'Actual single-block relay body.', unique: true })
   expect(protection.get(task.seq)).toEqual(['live_instructions', 'latest_task_input'])
   const groups = protectionGroups(surface, protection)
-  expect(groups.at(-1)?.classification).toBe('instructions')
-  expect(groups.map(group => group.text).join('\n')).toContain('[no unique short literal]')
-  expect(groups.map(group => group.text).join('\n')).toContain('[no text block]')
+  expect(groups.map(group => [group.start, group.classification])).toEqual([[surface.seqs.indexOf(task.seq), 'latest_task_input']])
   expect(() => protectedNodes(surface, { turn: 1, step: 2 }, AcpConfigSchema({}), 'pre-step')).toThrow(/actual pre-step position/)
   session.append('step/start', { turn: 1, step: 1 })
   append('Current-step instruction.', true)
@@ -250,7 +249,9 @@ it('bounds the entire notice, prioritizes latest task, and names omitted protect
   try {
     await f.run(largeTask)
     for (let i = 0; i < 30; i++) {
-      f.agent.session.append('user/message', createUserMessage({ content: [{ type: 'text', text: `Persistent instruction ${i}: preserve this exact rule.` }], source: { kind: 'user', form: 'instructions' } }), { surfaceOp: 'append' })
+      f.agent.session.append('developer/message', { turn: 1, step: 1, message: createMessage({ role: 'developer',
+        content: [{ type: 'text', text: `Persistent developer rule ${i}: preserve this exact rule.` }], source: { kind: 'user' },
+      }) }, { surfaceOp: 'append' })
       f.agent.session.append('user/message', createUserMessage({ content: [{ type: 'text', text: `Unprotected historical notice ${i}.` }], source: { kind: 'user', form: 'notice', summary: 'Maintenance' } }), { surfaceOp: 'append' })
     }
     f.agent.session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'Latest actual task body: preserve boundary rules.' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
@@ -264,4 +265,71 @@ it('bounds the entire notice, prioritizes latest task, and names omitted protect
     await f.run('Same pressure episode')
     expect(notices(f.agent.session)).toHaveLength(1)
   } finally { await f.ctx.fiber.dispose() }
+})
+it('renders only submittable measured ranges across instructions, relays and tools, trimming the smallest first', async () => {
+  const relay = 'Relay body contains the key decision.'
+  const callId = ToolCallId('map-ordinary-history')
+  const f = await providerFixture(session => {
+    const append = (message: ReturnType<typeof createUserMessage>) => session.append('user/message', message, { surfaceOp: 'append' })
+    const history = (content: Parameters<typeof createMessage>[0]['content']) => session.append('assistant/message', {
+      turn: 3, step: 1, stream: [], message: createMessage({ role: 'assistant', content, source: { kind: 'model', provider: 'author', model: 'working' } }),
+    }, { surfaceOp: 'append' })
+    for (let index = 0; index < 6; index++) {
+      session.append('developer/message', { turn: 3, step: 1, message: createMessage({ role: 'developer',
+        content: [{ type: 'text', text: `Hard boundary ${index}` }], source: { kind: 'user' },
+      }) }, { surfaceOp: 'append' })
+      if (index === 0) {
+        append(createUserMessage({ source: { kind: 'agent-message', form: 'relay', senderSessionId: SessionId('fixture-sender') }, content: [
+          { type: 'text', text: 'Agent fixture sent a message: ' }, { type: 'text', text: relay + ' ' + 'relay details '.repeat(450) },
+        ] }))
+        append(createUserMessage({ source: { kind: 'acp-pressure', form: 'instructions' }, content: [{ type: 'text', text: 'Historical instruction one.' }] }))
+        history([{ type: 'tool-call', id: callId, name: 'ordinary', arguments: '{}' }])
+        session.append('tool/result', { turn: 3, step: 1, message: createToolResultMessage({ callId, isError: false,
+          content: [{ type: 'text', text: 'Historical tool body ' + 'tool details '.repeat(350) }],
+        }) }, { surfaceOp: 'append' })
+        append(createUserMessage({ source: { kind: 'acp-pressure', form: 'instructions' }, content: [{ type: 'text', text: 'Historical instruction two.' }] }))
+      }
+      history([{ type: 'text', text: `Work phase ${index}: ` + 'phase details '.repeat(80 + index * 20) }])
+    }
+  })
+  try {
+    const surface = capture(f.session)
+    const protection = protectedNodes(surface, f.identity, f.config)
+    const measurement = f.ctx.tokenMeter.measure(f.session)
+    const render = (fits: (text: string) => boolean) => renderSurfaceMap('Test map', surface, protection, f.session, measurement, fits, true)!
+    const parse = (text: string): { range: TextEndpoint[]; tokens: number }[] =>
+      JSON.parse(text.split('\n').find(line => line.startsWith('Selectable historical ranges: '))!.slice('Selectable historical ranges: '.length))
+    const map = render(() => true)
+    const ranges = parse(map)
+    expect(ranges.length).toBeGreaterThan(4)
+    expect(map).not.toContain('Historical instruction one.')
+    expect(map).not.toContain('Historical instruction two.')
+    const relayed = ranges.find(item => item.range[0]!.text.startsWith(relay))!
+    expect(relayed.range.at(-1)?.text).toContain('Work phase 0')
+    const inputs = ranges.map(({ range }, index) => f.input([{ range, summary: 'Historical conclusions for phase ' + index }]))
+    const instructionSeqs = surface.events.filter(event => event.type === 'user/message'
+      && 'form' in event.data.source && event.data.source.form === 'instructions').map(event => event.seq)
+    for (const [index, item] of ranges.entries()) {
+      const selected = await preflightRegions(f.ctx, f.agent, f.identity, inputs[index]!, f.config)
+      expect(selected.regions, JSON.stringify(selected.facts)).toHaveLength(1)
+      const seqs = selected.regions[0]!.seqs
+      expect(item.tokens).toBe(measurement.nodes.filter(node => seqs.includes(node.seq)).reduce((sum, node) => sum + node.tokens, 0))
+      if (item === relayed) expect(seqs).toEqual(expect.arrayContaining(instructionSeqs))
+    }
+    const prices = ranges.map(item => item.tokens)
+    expect(prices).toEqual([...prices].sort((a, b) => b - a))
+    const byteLimit = Math.floor(Buffer.byteLength(map) / 2)
+    const bounded = render(text => Buffer.byteLength(text) <= byteLimit)
+    const shown = parse(bounded)
+    expect(shown.length).toBeGreaterThan(0)
+    expect(shown.length).toBeLessThan(ranges.length)
+    expect(shown).toEqual(ranges.slice(0, shown.length))
+    const omittedTokens = prices.slice(shown.length).reduce((sum, tokens) => sum + tokens, 0)
+    expect(bounded).toContain(`Omitted ${ranges.length - shown.length} selectable ranges (${omittedTokens} tokens)`)
+    for (const input of inputs) {
+      const { result, facts } = await f.submit(input)
+      expect(result.isError, JSON.stringify(facts)).toBe(false)
+    }
+    expect(f.session.surface.nodes).toEqual(expect.arrayContaining(instructionSeqs))
+  } finally { await f.dispose() }
 })

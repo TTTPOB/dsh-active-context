@@ -59,11 +59,11 @@ describe('production Loop tool execution and Session replay', () => {
     }
   })
 })
-it('rejects spans across instructions after a runtime-context injection, then replays native cleanup', async () => {
+it('compresses across instructions after a runtime-context injection and replays native cleanup', async () => {
   const instruction = 'Live instruction: preserve the external API.'
   const runtime = 'Current runtime constraint: preserve the checked environment.'
   const crossed = ToolCallId('crossed-boundary')
-  const accepted = ToolCallId('safe-region')
+  const summary = 'Both historical analyses and the middle work are retained.'
   let safe: CompressInput
   const compression = (id: ToolCallId, input: CompressInput) => [{
     type: 'tool-call' as const, id, name: 'context_compress', arguments: JSON.stringify(input),
@@ -75,15 +75,15 @@ it('rejects spans across instructions after a runtime-context injection, then re
     request => {
       expect(JSON.stringify(request.messages)).toContain(runtime)
       return compression(crossed, { regions: [{
-        range: [safe.regions[0]!.range[0]!, safe.regions[1]!.range[1]!], summary: 'Must not replace instructions.',
+        range: [safe.regions[0]!.range[0]!, safe.regions[1]!.range[1]!], summary,
       }] })
     },
-    () => compression(accepted, { regions: [safe.regions[1]!] }),
     request => {
       const text = JSON.stringify(request.messages)
       expect(text).toContain(runtime)
       expect(text).toContain(instruction)
-      expect(text).toContain(safe.regions[1]!.summary)
+      expect(text).toContain(summary)
+      expect(text).not.toContain(crossed)
       return [{ type: 'text', text: 'Continued with both constraints.' }]
     },
   ], async ctx => {
@@ -102,13 +102,12 @@ it('rejects spans across instructions after a runtime-context injection, then re
     await runTurn(f.agent, 'Complete the replay without removing any instructions.')
 
     const events = f.agent.session.snapshotEvents()
-    const rejected = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === crossed)
-    expect(rejected).toMatchObject({ data: { error: { code: 'ACP_ALL_FAILED' }, message: { isError: true } } })
-    expect(JSON.stringify(rejected)).toContain(instruction)
-    const result = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === accepted)
+    const result = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === crossed)
     expect(result).toMatchObject({ data: { message: { isError: false } } })
-    expect(events.filter(event => event.type === 'compaction/summary')).toHaveLength(1)
-    const runtimeNode = events.find(event => event.type === 'user/message' && event.data.source.kind === 'runtime-context')
+    if (result?.type !== 'tool/result' || result.data.message.content[0]?.type !== 'text') throw new Error('Missing compression result')
+    expect(JSON.parse(result.data.message.content[0].text)).toMatchObject({ status: 'compressed', regions: [{ retained_instruction_nodes: 1, placeholder_segments: 1 }] })
+    expect(events.filter(event => event.type === 'compaction/summary')).toHaveLength(2)
+    const runtimeNode = events.findLast(event => event.type === 'user/message' && event.data.source.kind === 'runtime-context')
     expect(runtimeNode?.seq).toBeGreaterThan(instructionNode.seq)
     expect(f.agent.session.surface.nodes).toContain(runtimeNode?.seq)
     expect(f.agent.session.surface.nodes).toContain(instructionNode.seq)

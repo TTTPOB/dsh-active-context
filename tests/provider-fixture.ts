@@ -2,7 +2,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { createMessage, createUserMessage, LlmAdapter, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
-import { SessionId, type SessionSeq } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session, type SessionSeq } from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import SessionQuery from '@deepseek-ai/dsh-session-query'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -26,7 +26,7 @@ class LiveQuery extends SessionQuery {
   override searchEvents(): never { throw new Error('This fixture only captures the live Session') }
 }
 
-export async function providerFixture() {
+export async function providerFixture(extendHistory?: (session: Session) => void) {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(TokenMeter)
@@ -46,6 +46,7 @@ export async function providerFixture() {
       turn, step: 1, stream: [],
       message: createMessage({ role: 'assistant', content: [{ type: 'text', text: `completed ${turn} ` + 'details '.repeat(700) }], source: { kind: 'model', provider: 'author', model: 'working' } }),
     }, { surfaceOp: 'append' }).seq)
+    if (turn === 3) extendHistory?.(session)
     session.append('step/end', { turn, step: 1 })
     session.append('turn/end', { turn, reason: { kind: 'completed' } })
   }

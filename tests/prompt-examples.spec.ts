@@ -81,7 +81,7 @@ it('the first prompt submission selects three complete old messages using interi
     }
     const { regions: resolved } = await preflightRegions(f.ctx, f.agent, f.identity, submitted, f.config)
     expect(resolved[0]!.seqs).toEqual(f.seqs)
-    expect(resolved[0]!.messages.map(message => message?.content)).toEqual(messages.map(message => [{ type: 'text', text: message.text }]))
+    expect(resolved[0]!.segments[0]!.messages.map(message => message?.content)).toEqual(messages.map(message => [{ type: 'text', text: message.text }]))
   } finally { await f.ctx.fiber.dispose() }
 })
 
@@ -97,7 +97,7 @@ it('the repeated assistant phrase is ambiguous, while the corrected prompt submi
     expect(f.agent.session.snapshotEvents()).toEqual(before)
     const { regions: resolved } = await preflightRegions(f.ctx, f.agent, f.identity, corrected, f.config)
     expect(resolved[0]!.seqs).toEqual([f.seqs[1]])
-    expect(resolved[0]!.messages[0]!.content).toEqual([{ type: 'text', text: messages[1]!.text }])
+    expect(resolved[0]!.segments[0]!.messages[0]!.content).toEqual([{ type: 'text', text: messages[1]!.text }])
   } finally { await f.ctx.fiber.dispose() }
 })
 

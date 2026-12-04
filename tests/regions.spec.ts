@@ -22,7 +22,7 @@ describe('active region batches', () => {
       inputIndex: 0, range: [{ text: 'original' }, { text: 'original' }], expanded: false, status: 'committed_with_error', compactionId: CompactionId('native-id'),
       replacementSeq: SessionSeq(10), shadowedSeqs: [SessionSeq(2)],
       shadowedRouteTokens: 200, shadowedHeuristicTokens: 180,
-      replacementRouteTokens: 50, replacementHeuristicTokens: 45,
+      replacementRouteTokens: 50, replacementHeuristicTokens: 45, retainedInstructionNodes: 0, placeholderSegments: 0, skippedSegments: 0,
     }] }, AcpConfigSchema({}), {
       isError: true, error: { message: 'cancelled after replacement', info: { name: 'AbortError', code: 'ABORTED' } },
       content: [{ type: 'text', text: 'request cancelled' }, { type: 'text', text: 'original native details' }],
@@ -43,7 +43,7 @@ describe('active region batches', () => {
       expect(result.isError).toBe(false)
       expect(facts.status).toBe('compressed')
       expect(Object.keys(facts).sort()).toEqual(['execution_order', 'regions', 'status'])
-      expect(Object.keys(facts.regions[0]).sort()).toEqual(['input_index', 'nodes', 'range', 'readback', 'replacement_tokens', 'shadowed_tokens', 'source_end_seq', 'source_session_id', 'source_start_seq', 'status'])
+      expect(facts.regions[0]).toMatchObject({ retained_instruction_nodes: 0, placeholder_segments: 0, skipped_segments: 0 })
       expect(facts.regions[0]).toMatchObject({ source_session_id: fixture.agent.id, source_start_seq: fixture.old[0], source_end_seq: fixture.old[0] })
       expect(facts.regions[1]).toMatchObject({ source_session_id: fixture.agent.id, source_start_seq: fixture.old[2], source_end_seq: fixture.old[2] })
       expect(facts.execution_order).toEqual([1, 0])

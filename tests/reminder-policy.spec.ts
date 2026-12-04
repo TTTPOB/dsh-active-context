@@ -171,7 +171,7 @@ describe('post-native thresholds and complete pressure notice budgets', () => {
     }
   })
 
-  it('emits the complete English notice and summary within the full Message budgets', async () => {
+  it('reports the measured pressure and anchors within the full Message budgets', async () => {
     const config = configFor({ reminderMaxTokens: 1200, reminderMaxBytes: 6000, maxRegions: 3 })
     const fixture = await reminderFixture(config)
     try {
@@ -179,23 +179,14 @@ describe('post-native thresholds and complete pressure notice budgets', () => {
       const measurement = fixture.ctx.tokenMeter.measure(fixture.agent.session)
       await fixture.run('Continue after completed work.')
       const message = notices(fixture.agent.session)[0]!.data
-      expect(body(message)).toBe(
-        'Host context maintenance notice: context pressure is high.\n'
-        + `T≈${measurement.totalTokens} tokens; native automatic compaction threshold H=80000.\n`
-        + 'Use context_compress to summarize completed work that no longer needs verbatim history. '
-        + 'Prefer a complete multi-message work phase over isolated reports. '
-        + 'Select 1–3 non-overlapping regions using distinctive literal text endpoints; read back history if needed. '
-        + 'Every range must stay in one section between protected boundaries; any finer range within that section is allowed. '
-        + 'The map does not prescribe compression ranges. B labels and protected clues identify boundaries, not selectable endpoints; choose actual text + optional role from messages inside a section. '
-        + 'Tool-span completion can reach protection and reject a range; this current map does not replace validation. '
-        + 'New input/current entering Step is not in this pre-step Surface map and cannot be selected. Current executing Step is always a hard rejection. '
-        + 'Submit one standalone native call, or one PTC run_code with code exactly return await tools.context_compress(<JSON literal>);. No other statements, task prose or tools.\n'
-        + 'Protected boundaries in Surface order (consecutive same-class nodes grouped):\n'
-        + 'B1 instructions (1 node): system "You are an AI agent powered by DeepSeek Harness."\n'
-        + 'B2 latest_task_input (1 node): user "Historical completed work; preserve alpha. detai"\n'
-        + 'All current Surface protection groups listed.',
-      )
-      expect(message.source).toMatchObject({ summary: 'High context pressure; summarize completed history.' })
+      const text = body(message)
+      const measured = text.match(/T≈(\d+) tokens; native automatic compaction threshold H=(\d+)/)!
+      expect(Number(measured[1])).toBe(measurement.totalTokens)
+      expect(Number(measured[2])).toBe(Math.floor(fixture.adapter.capacity! * fixture.native.config.thresholdRatio))
+      const range = JSON.parse(text.split('\n').find(line => line.startsWith('Selectable historical ranges: '))!.split(': ')[1]!)[0]
+      expect(range.range).toEqual([{ role: 'assistant', text: 'done' }, { role: 'assistant', text: 'done' }])
+      expect(range.tokens).toBe(measurement.nodes.at(-1)!.tokens)
+      expect(message.source).toMatchObject({ form: 'notice' })
       expect(fixture.ctx.tokenMeter.estimateMessage(message)).toBeLessThanOrEqual(config.reminderMaxTokens)
       expect(Buffer.byteLength(JSON.stringify(message), 'utf8')).toBeLessThanOrEqual(config.reminderMaxBytes)
     } finally { await fixture.ctx.fiber.dispose() }
@@ -227,7 +218,7 @@ describe('post-native thresholds and complete pressure notice budgets', () => {
     } finally { await fixture.ctx.fiber.dispose() }
   })
 
-  it('offers action advice and only bounded protected clues in a long Turn', async () => {
+  it('offers completed-step anchors and omits passthrough instruction text in a long Turn', async () => {
     const fixture = await reminderFixture(configFor({ pressureRoutes: [
       { provider: 'reminder', model: 'working', nudgeAtTokens: 1800, resetBelowTokens: 200 },
     ] }))
@@ -241,7 +232,7 @@ describe('post-native thresholds and complete pressure notice budgets', () => {
         }
         return [{ type: 'text', text: 'Long Turn finished.' }]
       }
-      // A standalone completion before the task remains protected as instructions.
+      // An instruction before the task stays in the Surface without becoming a hard boundary.
       agent.session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'LIVE INSTRUCTIONS' }],
         source: { kind: 'acp-pressure', form: 'instructions' } }), { surfaceOp: 'append' })
       await fixture.run(largeTask)
@@ -250,11 +241,11 @@ describe('post-native thresholds and complete pressure notice budgets', () => {
       const message = notices(agent.session)[0]!.data
       expect(body(message)).toContain('distinctive literal text endpoints')
       expect(body(message)).toContain('context_compress')
-      expect(body(message)).not.toContain('Completed old analysis')
-      expect(body(message)).toContain('LIVE INSTRUCTIONS')
+      expect(body(message)).toContain('Completed old analysis')
+      expect(body(message)).not.toContain('LIVE INSTRUCTIONS')
       expect(body(message)).toContain('Historical completed work')
       expect(body(message)).not.toContain(largeTask)
-      expect(body(message)).toContain('B1 instructions (2 nodes)')
+      expect(agent.session.deriveMessages().some(message => body(message) === 'LIVE INSTRUCTIONS')).toBe(true)
     } finally { await ctx.fiber.dispose() }
   })
 

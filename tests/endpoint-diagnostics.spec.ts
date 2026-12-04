@@ -106,7 +106,7 @@ it('explains missing text and actual role mismatches without changing the select
       return result.facts[0]!.error!
     }
     const missing = await check({ text: 'not in any message' })
-    expect(missing).toContain('text was not found in any eligible message text block')
+    expect(missing).toContain('text was not found in any eligible message text')
     expect(missing).toContain('Reasoning and ACP notices/status/results are not searchable')
     expect(missing).toContain('context_compress arguments (including earlier failed/partial calls)')
     expect(missing).not.toContain('Choose more distinctive text or add role')

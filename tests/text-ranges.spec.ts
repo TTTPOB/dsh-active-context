@@ -19,7 +19,7 @@ it('counts repeated hits and multiple blocks in one node once, and includes both
     })
     const { regions: same } = await preflightRegions(f.ctx, f.agent, f.identity, f.input([region({ text: 'Exact α' }, { text: 'α tail' })]), f.config)
     expect(same[0]!.seqs).toEqual([f.old[0]])
-    expect(same[0]!.messages[0]!.content).toHaveLength(2)
+    expect(same[0]!.segments[0]!.messages[0]!.content).toHaveLength(2)
     const { regions: whitespace } = await preflightRegions(f.ctx, f.agent, f.identity, f.input([region({ text: '  ' })]), f.config)
     expect(whitespace[0]!.seqs).toEqual([f.old[0]])
     const { regions: across } = await preflightRegions(f.ctx, f.agent, f.identity, f.input([region({ text: 'Exact α' }, { text: 'completed 3 ' })]), f.config)
@@ -58,13 +58,13 @@ it('checks end uniqueness globally, role only limits its own endpoint, and prese
     await expect(check({ text: 'unique last' }, { text: 'unique last' })).resolves.toMatchObject({ facts: [expect.objectContaining({ status: 'failed', error: expect.stringMatching(/endpoint 0 is ambiguous/) })] })
     const { regions: resolved } = await check({ text: 'first  ', role: 'assistant' }, { text: 'unique last', role: 'assistant' })
     expect(resolved[0]!.seqs).toContain(f.old[1])
-    expect(resolved[0]!.messages.some(message => message?.role === 'user')).toBe(true)
+    expect(resolved[0]!.segments[0]!.messages.some(message => message?.role === 'user')).toBe(true)
     await expect(check({ text: ' first   ' }, { text: 'unique last', role: 'assistant' })).resolves.toMatchObject({ facts: [expect.objectContaining({ status: 'failed', error: expect.stringMatching(/no match/) })] })
     await expect(check({ text: 'unique last', role: 'assistant' }, { text: 'unique first' })).resolves.toMatchObject({ facts: [expect.objectContaining({ status: 'failed', error: expect.stringMatching(/reversed/) })] })
   } finally { await f.dispose() }
 })
 
-it('matches only derived individual text blocks, including results, and still enforces complete tool pairs', async () => {
+it('matches joined derived text blocks and still enforces complete tool pairs', async () => {
   const f = await providerFixture()
   try {
     const derive = f.session.deriveEventMessage.bind(f.session)
@@ -81,14 +81,14 @@ it('matches only derived individual text blocks, including results, and still en
       if (event.seq === f.old[1]) return result
       return derive(event)
     })
-    for (const text of ['boundaryright', 'boundary\nright', 'reasoning-only endpoint', 'completed 1 ']) {
+    for (const text of ['boundary\nright', 'reasoning-only endpoint', 'completed 1 ']) {
       await expect(preflightRegions(f.ctx, f.agent, f.identity, f.input([region({ text })]), f.config)).resolves.toMatchObject({ facts: [expect.objectContaining({ status: 'failed', error: expect.stringMatching(/no match/) })] })
     }
-    for (const text of ['result boundary', 'left boundary', 'arguments-only endpoint']) {
-      const { regions: expanded } = await preflightRegions(f.ctx, f.agent, f.identity, f.input([region({ text })]), f.config)
+    for (const text of ['boundaryright', 'result boundary', 'left boundary', 'arguments-only endpoint']) {
+      const { regions: expanded, facts } = await preflightRegions(f.ctx, f.agent, f.identity, f.input([region({ text })]), f.config)
       const nodes = f.session.surface.nodes
       expect(expanded[0]!.seqs).toEqual(nodes.slice(nodes.indexOf(f.old[0]!), nodes.indexOf(f.old[1]!) + 1))
-      expect(expanded[0]!.expanded).toBe(true)
+      expect(facts[0]!.expanded).toBe(true)
     }
     const { regions: resolved } = await preflightRegions(f.ctx, f.agent, f.identity, f.input([region({ text: 'left boundary', role: 'assistant' }, { text: 'result boundary', role: 'tool' })]), f.config)
     expect(resolved[0]!.seqs).toContain(f.old[0])
@@ -107,9 +107,9 @@ it('resolves current replacement text at its Surface position, never the shadowe
     f.session.append('step/start', { turn: 4, step: 2 })
     const identity = { ...f.identity, step: 2 }
     const { regions: resolved } = await preflightRegions(f.ctx, f.agent, identity, f.input([region({ text: 'completed 1' }, { text: 'completed 3' })]), f.config)
-    expect(resolved[0]!.start).toBe(replacement.seq)
-    expect(resolved[0]!.end).toBe(f.old[2])
-    expect(resolved[0]!.start).toBeGreaterThan(resolved[0]!.end)
+    expect(resolved[0]!.segments[0]!.start).toBe(replacement.seq)
+    expect(resolved[0]!.segments[0]!.end).toBe(f.old[2])
+    expect(resolved[0]!.segments[0]!.start).toBeGreaterThan(resolved[0]!.segments[0]!.end)
     expect(resolved[0]!.seqs).not.toContain(f.old[0])
     await expect(preflightRegions(f.ctx, f.agent, identity, f.input([region({ text: 'completed 1 details' })]), f.config)).resolves.toMatchObject({ facts: [expect.objectContaining({ status: 'failed', error: expect.stringMatching(/no match/) })] })
   } finally { await f.dispose() }

@@ -200,6 +200,7 @@ for (const mode of ['native', 'ptc'] as const) for (const change of ['none', 'in
     const compressId = ToolCallId('use-map')
     const marker = 'Protected boundaries in Surface order'
     const instruction = 'A new live instruction after the map.'
+    const currentText = { type: 'text' as const, text: 'Private current step map probe.' }
     let range: CompressInput['regions'][number]['range']
     const call = (id: ToolCallId, name: string, args: object) => ({ type: 'tool-call' as const, id, name, arguments: JSON.stringify(args) })
     const runCode = (id: ToolCallId, code: string) => call(id, 'run_code', { code, description: 'Replay bounded context' })
@@ -207,8 +208,8 @@ for (const mode of ['native', 'ptc'] as const) for (const change of ['none', 'in
       [{ type: 'text', text: 'Completed historical A.' }],
       [{ type: 'text', text: 'Retain middle constraint.' }],
       [{ type: 'text', text: 'Completed historical B.' }],
-      mode === 'native' ? [call(mapId, 'context_boundaries', {}), call(ToolCallId('sibling'), 'ordinary', {})]
-        : [runCode(mapId, 'const map = await tools.context_boundaries({}); await tools.ordinary({}); return map;')],
+      mode === 'native' ? [currentText, call(mapId, 'context_boundaries', {}), call(ToolCallId('sibling'), 'ordinary', {})]
+        : [currentText, runCode(mapId, 'const map = await tools.context_boundaries({}); await tools.ordinary({}); return map;')],
       request => {
         expect(JSON.stringify(request.messages)).toContain(marker)
         const session = f.agent.session
@@ -218,12 +219,13 @@ for (const mode of ['native', 'ptc'] as const) for (const change of ['none', 'in
         const map = mode === 'native' ? (root?.type === 'tool/result' ? root.data.message.content : undefined)
           : child?.type === 'tool/ptc-dispatch' ? child.data.content : undefined
         const text = map?.find(block => block.type === 'text')?.text
-        expect(text).toMatch(/B\d+ instructions .*system /)
+        expect(text).toMatch(/B\d+ system_or_developer .*system /)
         expect(text).not.toContain('Inspect boundaries and optionally compress completed history.')
         expect(text).not.toContain(instruction)
+        expect(text).not.toContain(currentText.text)
         const encoded = text?.split('\n').find(line => line.startsWith('Selectable historical ranges: '))?.slice('Selectable historical ranges: '.length)
         expect(encoded).toBeDefined()
-        range = JSON.parse(encoded!)[0]
+        range = JSON.parse(encoded!)[0].range
         expect(range[0]).toMatchObject({ role: 'user' })
         expect(range[1]).toMatchObject({ role: 'assistant', text: 'Completed historical B.' })
         if (change === 'instructions') {
@@ -262,6 +264,7 @@ for (const mode of ['native', 'ptc'] as const) for (const change of ['none', 'in
       expect(events.filter(event => event.type === 'compaction/summary')).toHaveLength(change === 'none' ? 1 : 0)
       expect(JSON.stringify(events)).toContain('Sibling completed.')
       if (change === 'instructions') {
+        expect(JSON.stringify(result)).toContain('current_step')
         expect(JSON.stringify(result)).toContain('live_instructions')
         expect(JSON.stringify(f.agent.session.deriveMessages())).toContain(instruction)
       }
