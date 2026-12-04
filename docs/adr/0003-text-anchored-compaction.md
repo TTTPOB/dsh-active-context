@@ -1,6 +1,6 @@
 # ADR 0003：原文字面锚点与完整工具对选择
 
-- 状态：Accepted（已采纳）
+- 状态：Accepted（已采纳）；端点拼接与指令保护规则由 [ADR 0004](<0004-instruction-passthrough-and-selectable-map.md>) 更新
 - 提交与清理生命周期：[ADR 0001](<0001-active-compaction-submission.md>)。
 
 ## 背景

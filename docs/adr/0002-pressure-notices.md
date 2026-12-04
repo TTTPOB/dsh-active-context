@@ -1,6 +1,6 @@
 # ADR 0002：提前压力提醒与原生兜底共存
 
-- 状态：Accepted（已采纳）
+- 状态：Accepted（已采纳）；地图内容由 [ADR 0004](<0004-instruction-passthrough-and-selectable-map.md>) 更新
 
 ## 决策
 

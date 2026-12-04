@@ -132,8 +132,8 @@ export async function preflightRegions(
           rejectProtected(surface, seqs, protection, inputIndex, 'preflight', agent, originalStart, originalEnd)
         }
         facts[inputIndex]!.retainedInstructionNodes = selection.instructions
-        const [headStart, headEnd] = selection.spans[0]!
-        const placeholder = `Summarized above (seq ${surface.seqs[headStart]}–${surface.seqs[headEnd]}); instructions kept in place.`
+        const [headStart] = selection.spans[0]!
+        const placeholder = `History compressed; see the summary of seq ${surface.seqs[startIndex]}–${surface.seqs[endIndex]} above.`
         for (const [start, end] of selection.spans) {
           const measuredSegment = measurement.nodes.slice(start, end + 1)
           segments.push({ input: start === headStart ? item : { range: item.range, summary: placeholder }, inputIndex,
