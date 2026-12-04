@@ -39,6 +39,9 @@ async function confirmation(ctx: Context, config: AcpConfig, candidate: HideCand
     regions: candidate.facts.regions.map(fact => ({
       input_index: fact.inputIndex, status: fact.status, range: fact.range, expanded: fact.expanded || undefined,
       source_session_id: fact.source?.sessionId, source_start_seq: fact.source?.startSeq, source_end_seq: fact.source?.endSeq,
+      retained_instruction_nodes: fact.retainedInstructionNodes || undefined,
+      placeholder_segments: fact.placeholderSegments || undefined,
+      skipped_segments: fact.skippedSegments || undefined,
       error: fact.error,
     })),
     stop_reason: candidate.facts.stopReason,
@@ -118,7 +121,7 @@ export function installHide(ctx: Context, config: AcpConfig, state: AcpState, re
       || identity.turn !== step.turn || identity.step !== step.step) return
     step.final = { exec, facts: structuredClone({
       status: facts.status,
-      regions: facts.regions.map(({ inputIndex, status, range, expanded, error, source }) => ({ inputIndex, status, range, expanded, ...error === undefined ? {} : { error }, ...source === undefined ? {} : { source } })),
+      regions: facts.regions.map(({ inputIndex, status, range, expanded, error, source, retainedInstructionNodes, placeholderSegments, skippedSegments }) => ({ inputIndex, status, range, expanded, retainedInstructionNodes, placeholderSegments, skippedSegments, ...error === undefined ? {} : { error }, ...source === undefined ? {} : { source } })),
       ...facts.stopReason === undefined ? {} : { stopReason: facts.stopReason },
     }) }
   })

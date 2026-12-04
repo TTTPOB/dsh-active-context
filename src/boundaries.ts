@@ -4,7 +4,7 @@ import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { TokenMeasurement } from '@deepseek-ai/dsh-token-meter'
 import { balancedCuts, expandToolPairs, isPassthroughInstruction, selectionSegments, type ProtectionReason, type SurfaceCapture } from './protection.ts'
 import type { TextEndpoint } from './types.ts'
-import { endpointMatches } from './endpoints.ts'
+import { argumentLeaves, endpointMatches } from './endpoints.ts'
 
 type Protection = ReadonlyMap<SessionSeq, readonly ProtectionReason[]>
 type ProtectionClass = Exclude<ProtectionReason, 'live_instructions'>
@@ -36,7 +36,9 @@ export function literalClue(surface: SurfaceCapture, index: number, maxChars = 1
   const message = surface.messages[index]
   if (message == null) return { role: null, text_excerpt: null, unique: false }
   const body = bodyBlocks(message)
-  const blocks = body.length > 1 ? [...body, body.join('')] : body
+  // Argument values are endpoints too; uniqueness below applies the same text-first rule as submission.
+  const args = message.role === 'assistant' ? Array.from(argumentLeaves(message), leaf => leaf.text) : []
+  const blocks = [...body, ...body.length > 1 ? [body.join('')] : [], ...args]
   const unique = (text: string) => {
     const matches = endpointMatches(surface, { text, role: message.role })
     return text.length > 0 && matches.length === 1 && matches[0]!.index === index
@@ -98,9 +100,17 @@ export function renderSurfaceMap(
   const groups = protectionGroups(surface, protection, hideCurrentStep)
   const { ranges, unavailable } = selectableRanges(surface, protection, session, 0, surface.seqs.length - 1)
   const tokens = new Map(measurement.nodes.map(node => [node.seq, node.tokens]))
-  const measured = ranges.map(({ range, start, end }) => ({ range,
-    tokens: surface.seqs.slice(start, end + 1).reduce((sum, seq) => sum + tokens.get(seq)!, 0),
-  })).sort((a, b) => b.tokens - a.tokens)
+  // Only passthrough instructions can be protected inside a selectable range; they stay and split the history.
+  const measured = ranges.map(({ range, start, end }) => {
+    const segments = [0]
+    for (const seq of surface.seqs.slice(start, end + 1)) {
+      if (!protection.has(seq)) segments[segments.length - 1]! += tokens.get(seq)!
+      else if (segments.at(-1) !== 0) segments.push(0)
+    }
+    const history = segments.filter(value => value > 0)
+    const total = history.reduce((sum, value) => sum + value, 0)
+    return history.length > 1 ? { range, tokens: total, largest_segment_tokens: Math.max(...history) } : { range, tokens: total }
+  }).sort((a, b) => b.tokens - a.tokens)
   const total = measured.reduce((sum, item) => sum + item.tokens, 0)
   const hardNodes = groups.reduce((sum, group) => sum + group.count, 0)
   const selected: typeof groups = []
@@ -110,7 +120,7 @@ export function renderSurfaceMap(
     const omitted = groups.length - ordered.length
     const nodes = hardNodes - ordered.reduce((sum, group) => sum + group.count, 0)
     return core + '\nSelectable ranges are completed history, largest first, with estimated tokens. Each endpoint pair was verified against the current context; submit it unchanged as one region, or choose a finer range inside it. '
-      + 'Instruction messages inside a range stay in place; do not repeat them in your summary. B labels and protected clues are not endpoints. Submissions are validated again.\n'
+      + 'Tokens count only the history that will be replaced. Instruction messages inside a range stay in place; do not repeat them in your summary. When largest_segment_tokens is shown, those instructions split the range and your summary must be smaller than that segment. B labels and protected clues are not endpoints. Submissions are validated again.\n'
       + 'Selectable historical ranges: ' + JSON.stringify(shown)
       + (shown.length === measured.length ? '' : `\nOmitted ${measured.length - shown.length} selectable ranges (${total - shown.reduce((sum, item) => sum + item.tokens, 0)} tokens).`)
       + (unavailable === undefined ? '' : '\n' + unavailable + '.')

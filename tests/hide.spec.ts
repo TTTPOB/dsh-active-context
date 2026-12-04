@@ -12,6 +12,22 @@ const create = async (options: Parameters<typeof fixture>[0] = {}) => {
 const notice = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
 
 describe('successful compression tool-pair maintenance', () => {
+  it('keeps nonzero instruction passthrough counts in the status record', async () => {
+    const f = await create({ body: (exec, state) => {
+      const batch = state.facts.get(exec)!
+      state.facts.set(exec, { ...batch, regions: [{ ...batch.regions[0]!, retainedInstructionNodes: 2, placeholderSegments: 1, skippedSegments: 1 }, batch.regions[1]!] })
+    } })
+    await f.manual()
+    await f.hide.cleanupBeforeNative(frame(f.agent))
+    const replacement = f.agent.session.snapshotEvents().at(-1)!
+    if (replacement.type !== 'user/message') throw new Error('missing maintenance record')
+    const content = replacement.data.content.find(block => block.type === 'text')!
+    if (content.type !== 'text') throw new Error('missing status text')
+    const record = JSON.parse(content.text.slice(content.text.indexOf('{')))
+    expect(record.regions[0]).toMatchObject({ retained_instruction_nodes: 2, placeholder_segments: 1, skipped_segments: 1 })
+    expect(Object.keys(record.regions[1]).filter(key => key.endsWith('_segments') || key === 'retained_instruction_nodes')).toEqual([])
+  })
+
   it('runs at the next pre-step, replaces exactly two Surface nodes, and replays with the same metering', async () => {
     const f = await create()
     const pair = await f.manual([{ type: 'reasoning', text: 'select old history' }, call()])

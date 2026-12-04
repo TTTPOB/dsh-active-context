@@ -54,6 +54,26 @@ function* stringLeaves(value: unknown, path: readonly (string | number)[] = []):
   }
 }
 
+/** Decoded tool-call string values eligible as endpoints, excluding compression calls and their PTC code. */
+export function* argumentLeaves(message: Message): Generator<{ tool: string; text: string; path: readonly (string | number)[] }> {
+  for (const block of message.content) {
+    if (block.type !== 'tool-call' || block.name === 'context_compress') continue
+    let args: unknown
+    try {
+      args = JSON.parse(block.arguments)
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      continue
+    }
+    const compressionCode = block.name === 'run_code' && args !== null && typeof args === 'object'
+      && 'code' in args && typeof args.code === 'string' && args.code.includes('context_compress')
+    for (const leaf of stringLeaves(args)) {
+      if (compressionCode && leaf.path.length === 1 && leaf.path[0] === 'code') continue
+      yield { tool: block.name, ...leaf }
+    }
+  }
+}
+
 /** Prefer joined eligible message text; only zero text hits allow decoded assistant argument values. */
 export function endpointMatches(surface: SurfaceCapture, endpoint: TextEndpoint): EndpointMatch[] {
   const matches: EndpointMatch[] = []
@@ -65,23 +85,10 @@ export function endpointMatches(surface: SurfaceCapture, endpoint: TextEndpoint)
   if (matches.length > 0 || (endpoint.role !== undefined && endpoint.role !== 'assistant')) return matches
   surface.messages.forEach((message, index) => {
     if (message?.role !== 'assistant' || !isEndpointCandidate(surface, index)) return
-    for (const block of message.content) {
-      if (block.type !== 'tool-call' || block.name === 'context_compress') continue
-      let args: unknown
-      try {
-        args = JSON.parse(block.arguments)
-      } catch (error) {
-        if (!(error instanceof SyntaxError)) throw error
-        continue
-      }
-      const compressionCode = block.name === 'run_code' && args !== null && typeof args === 'object'
-        && 'code' in args && typeof args.code === 'string' && args.code.includes('context_compress')
-      for (const leaf of stringLeaves(args)) {
-        if (compressionCode && leaf.path.length === 1 && leaf.path[0] === 'code') continue
-        if (!leaf.text.includes(endpoint.text)) continue
-        matches.push({ index, role: message.role, text: leaf.text, argument: { tool: block.name, path: leaf.path } })
-        return
-      }
+    for (const leaf of argumentLeaves(message)) {
+      if (!leaf.text.includes(endpoint.text)) continue
+      matches.push({ index, role: message.role, text: leaf.text, argument: { tool: leaf.tool, path: leaf.path } })
+      return
     }
   })
   return matches

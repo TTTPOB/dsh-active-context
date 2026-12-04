@@ -141,7 +141,7 @@ export interface HideCandidate {
   readonly resultSeq: SessionSeq
   readonly facts: {
     readonly status: BatchFacts['status']
-    readonly regions: readonly Pick<RegionFact, 'inputIndex' | 'status' | 'range' | 'expanded' | 'error' | 'source'>[]
+    readonly regions: readonly Pick<RegionFact, 'inputIndex' | 'status' | 'range' | 'expanded' | 'error' | 'source' | 'retainedInstructionNodes' | 'placeholderSegments' | 'skippedSegments'>[]
     readonly stopReason?: string
   }
 }

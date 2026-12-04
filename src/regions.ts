@@ -6,7 +6,7 @@ import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { CompactionId } from '@deepseek-ai/dsh-compaction'
 import type {} from '@deepseek-ai/dsh-token-meter'
-import { assertCompleteToolPairs, balancedCuts, expandToolPairs, RegionSelectionError, protectedNodes, sampleSurface, selectionSegments, type ProtectionReason, type SurfaceCapture } from './protection.ts'
+import { assertCompleteToolPairs, balancedCuts, expandToolPairs, isPassthroughInstruction, RegionSelectionError, protectedNodes, sampleSurface, selectionSegments, type ProtectionReason, type SurfaceCapture } from './protection.ts'
 import { literalClue, safeSplitRanges } from './boundaries.ts'
 import { endpointClues, endpointMatches } from './endpoints.ts'
 import type { ActiveCompactionEngine } from './provider.ts'
@@ -57,7 +57,9 @@ function rejectProtected(
   surface: SurfaceCapture, seqs: readonly SessionSeq[], protection: ReadonlyMap<SessionSeq, readonly ProtectionReason[]>,
   regionIndex: number, phase: 'preflight' | 'revalidation', agent: Agent, originalStart: number, originalEnd: number,
 ): never {
+  // Instructions alone never reject a region, so show the hard blockers first.
   const blocked = seqs.filter(seq => protection.has(seq))
+    .sort((a, b) => Number(isPassthroughInstruction(protection.get(a)!)) - Number(isPassthroughInstruction(protection.get(b)!)))
   const blockers = blocked.slice(0, 4).map(seq => {
     const index = surface.seqs.indexOf(seq)
     const message = surface.messages[index]
@@ -140,7 +142,9 @@ export async function preflightRegions(
         })
         // The native shrink check compares a summary with its own segment, so the summary replaces the largest one.
         const primary = spans.reduce((best, span) => span.shadowedRouteTokens > best.shadowedRouteTokens ? span : best)
-        const reference = (start: number) => `History compressed; see the summary of seq ${surface.seqs[startIndex]}–${surface.seqs[endIndex]} ${start < primary.start ? 'below' : 'above'}.`
+        const reference = (start: number) => `History compressed into the summary ${start < primary.start ? 'below' : 'above'}.`
+        facts[inputIndex]!.shadowedRouteTokens = spans.reduce((sum, span) => sum + span.shadowedRouteTokens, 0)
+        facts[inputIndex]!.shadowedHeuristicTokens = spans.reduce((sum, span) => sum + span.shadowedHeuristicTokens, 0)
         // The summary commits first so a reference never points to a missing summary.
         for (const span of [primary, ...spans.filter(span => span !== primary)]) {
           segments.push({ input: span === primary ? item : { range: item.range, summary: reference(span.start) }, inputIndex,
@@ -328,9 +332,8 @@ export async function submitRegions(
         const replacementSeq = observed?.replacementSeq
         if (replacementSeq === undefined) return undefined
         if (primary) {
-          const [startSeq, endSeq] = fact.retainedInstructionNodes > 0
-            ? region.endpointSeqs : [region.seqs[0]!, region.seqs.at(-1)!]
-          fact.source = { sessionId: agent.id, startSeq, endSeq }
+          // Replacement nodes carry newer seqs at earlier Surface positions, so Surface order is not Log order.
+          fact.source = { sessionId: agent.id, startSeq: SessionSeq(Math.min(...region.seqs)), endSeq: SessionSeq(Math.max(...region.seqs)) }
           fact.replacementSeq = replacementSeq
           fact.shadowedRouteTokens = segment.shadowedRouteTokens
           fact.shadowedHeuristicTokens = segment.shadowedHeuristicTokens

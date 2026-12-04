@@ -266,6 +266,36 @@ it('bounds the entire notice, prioritizes latest task, and names omitted protect
     expect(notices(f.agent.session)).toHaveLength(1)
   } finally { await f.ctx.fiber.dispose() }
 })
+it('maps a phase whose only unique text is in tool-call arguments', async () => {
+  const f = await providerFixture(session => {
+    const boundary = (text: string) => session.append('developer/message', { turn: 3, step: 1, message: createMessage({ role: 'developer',
+      content: [{ type: 'text', text }], source: { kind: 'user' },
+    }) }, { surfaceOp: 'append' })
+    boundary('Hard boundary left')
+    for (let index = 0; index < 3; index++) {
+      const callId = ToolCallId(`argument-only-${index}`)
+      session.append('assistant/message', { turn: 3, step: 1, stream: [], message: createMessage({ role: 'assistant',
+        content: [{ type: 'tool-call', id: callId, name: 'ordinary', arguments: JSON.stringify({ command: `argument only step ${index} ` + 'flag '.repeat(40) }) }],
+        source: { kind: 'model', provider: 'author', model: 'working' },
+      }) }, { surfaceOp: 'append' })
+      session.append('tool/result', { turn: 3, step: 1, message: createToolResultMessage({ callId, isError: false, content: [{ type: 'text', text: 'ok' }] }) }, { surfaceOp: 'append' })
+    }
+    boundary('Hard boundary right')
+  })
+  try {
+    const surface = capture(f.session)
+    const protection = protectedNodes(surface, f.identity, f.config)
+    const map = renderSurfaceMap('Test map', surface, protection, f.session, f.ctx.tokenMeter.measure(f.session), () => true, true)!
+    expect(map).not.toContain('no unique selectable endpoints')
+    const ranges: { range: TextEndpoint[] }[] = JSON.parse(map.split('\n').find(line => line.startsWith('Selectable historical ranges: '))!.slice('Selectable historical ranges: '.length))
+    const phase = ranges.find(item => item.range[0]!.text.startsWith('argument only step 0'))!
+    expect(phase.range).toEqual([{ role: 'assistant', text: expect.stringContaining('argument only step 0') }, { role: 'assistant', text: expect.stringContaining('argument only step 2') }])
+    const selected = await preflightRegions(f.ctx, f.agent, f.identity, f.input([{ range: phase.range, summary: 'Ran three commands.' }]), f.config)
+    expect(selected.regions, JSON.stringify(selected.facts)).toHaveLength(1)
+    expect(selected.regions[0]!.seqs).toHaveLength(6)
+  } finally { await f.dispose() }
+})
+
 it('renders only submittable measured ranges across instructions, relays and tools, trimming the smallest first', async () => {
   const relay = 'Relay body contains the key decision.'
   const callId = ToolCallId('map-ordinary-history')
@@ -297,7 +327,7 @@ it('renders only submittable measured ranges across instructions, relays and too
     const protection = protectedNodes(surface, f.identity, f.config)
     const measurement = f.ctx.tokenMeter.measure(f.session)
     const render = (fits: (text: string) => boolean) => renderSurfaceMap('Test map', surface, protection, f.session, measurement, fits, true)!
-    const parse = (text: string): { range: TextEndpoint[]; tokens: number }[] =>
+    const parse = (text: string): { range: TextEndpoint[]; tokens: number; largest_segment_tokens?: number }[] =>
       JSON.parse(text.split('\n').find(line => line.startsWith('Selectable historical ranges: '))!.slice('Selectable historical ranges: '.length))
     const map = render(() => true)
     const ranges = parse(map)
@@ -313,8 +343,19 @@ it('renders only submittable measured ranges across instructions, relays and too
       const selected = await preflightRegions(f.ctx, f.agent, f.identity, inputs[index]!, f.config)
       expect(selected.regions, JSON.stringify(selected.facts)).toHaveLength(1)
       const seqs = selected.regions[0]!.seqs
-      expect(item.tokens).toBe(measurement.nodes.filter(node => seqs.includes(node.seq)).reduce((sum, node) => sum + node.tokens, 0))
-      if (item === relayed) expect(seqs).toEqual(expect.arrayContaining(instructionSeqs))
+      // Kept instructions split the history; only the replaced history is priced.
+      const segments = [0]
+      for (const node of measurement.nodes.filter(node => seqs.includes(node.seq))) {
+        if (instructionSeqs.includes(node.seq)) segments.push(0)
+        else segments[segments.length - 1]! += node.tokens
+      }
+      const history = segments.filter(tokens => tokens > 0)
+      expect(item.tokens).toBe(history.reduce((sum, tokens) => sum + tokens, 0))
+      expect(item.largest_segment_tokens).toBe(history.length > 1 ? Math.max(...history) : undefined)
+      if (item === relayed) {
+        expect(seqs).toEqual(expect.arrayContaining(instructionSeqs))
+        expect(history.length).toBeGreaterThan(1)
+      }
     }
     const prices = ranges.map(item => item.tokens)
     expect(prices).toEqual([...prices].sort((a, b) => b - a))

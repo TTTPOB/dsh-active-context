@@ -35,10 +35,9 @@ it('commits one region across two instructions, preserving their seqs, content a
     const authored = transactions.find(event => isDeepStrictEqual(event.data.shadowedSeqs, [original[2].seq]))!
     expect(authored.data.summary).toEqual([{ type: 'text', text: summary }])
     expect(transactions[0]).toBe(authored)
-    for (const event of transactions.filter(event => event !== authored)) {
-      expect(event.data.summary).toHaveLength(1)
-      expect(event.data.summary[0]).toMatchObject({ type: 'text', text: expect.stringContaining(String(original[0].seq)) })
-    }
+    const referenceText = (index: number) => transactions.find(event => event.data.shadowedSeqs[0] === original[index]!.seq)!.data.summary
+    expect(referenceText(0)).toEqual([{ type: 'text', text: 'History compressed into the summary below.' }])
+    expect(referenceText(4)).toEqual([{ type: 'text', text: 'History compressed into the summary above.' }])
     const replacementOf = (seq: SessionSeq) => log.find(event => event.type === 'user/message' && event.sourceEventSeqs?.includes(seq))!.seq
     const replacements = transactions.map(transaction => replacementOf(transaction.seq))
     const [head, middle, tail] = [0, 2, 4].map(index => replacementOf(transactions.find(event => event.data.shadowedSeqs[0] === original[index]!.seq)!.seq))
@@ -117,6 +116,42 @@ it('trims instruction endpoints while preserving the original reported source ra
     expect(f.session.surface.nodes).toEqual(expect.arrayContaining([original[1].seq, original[3].seq]))
     expect(facts.regions[0]).toMatchObject({ source_start_seq: original[1].seq, source_end_seq: original[3].seq,
       retained_instruction_nodes: 2, placeholder_segments: 0, skipped_segments: 0 })
+  } finally { await f.dispose() }
+})
+
+it('reports the Log seq range after an earlier compression put a newer checkpoint first', async () => {
+  let original!: ReturnType<typeof history>
+  const f = await providerFixture(session => { original = history(session) })
+  try {
+    const first = await f.submit(f.input([{ range: [{ text: 'Original first conclusion' }, { text: 'Original first conclusion' }], summary: 'Earlier head digest.' }]))
+    expect(first.result.isError, JSON.stringify(first.result)).toBe(false)
+    const checkpoint = f.session.snapshotEvents().find(event => event.type === 'user/message' && event.sourceEventSeqs?.includes(original[0].seq))!.seq
+    expect(checkpoint).toBeGreaterThan(original[4].seq)
+    // The checkpoint becomes selectable once its Step has ended.
+    f.session.append('tool/result', { turn: 4, step: 1, message: createToolResultMessage({ callId: f.identity.callId, isError: false, content: [] }) }, { surfaceOp: 'append' })
+    f.session.append('step/end', { turn: 4, step: 1 })
+    f.session.append('step/start', { turn: 4, step: 2 })
+    const { result, facts } = await f.submit(f.input([{ range: [{ text: 'Earlier head digest.' }, { text: 'Original last conclusion' }], summary }]), { ...f.identity, step: 2 })
+    expect(result.isError, JSON.stringify(result)).toBe(false)
+    expect(facts.regions[0]).toMatchObject({ source_start_seq: original[1].seq, source_end_seq: checkpoint })
+    for (const event of f.session.snapshotEvents()) {
+      if (event.type !== 'compaction/summary' || event.data.summary[0]?.type !== 'text') continue
+      if (event.data.summary[0].text.startsWith('History compressed')) expect(event.data.summary[0].text).not.toMatch(/\d/)
+    }
+  } finally { await f.dispose() }
+})
+
+it('lists the hard blocker before instructions that would have filled the diagnostic', async () => {
+  const f = await providerFixture(session => {
+    history(session)
+    for (const text of ['Extra one', 'Extra two', 'Extra three', 'Extra four']) instruction(session, text)
+  })
+  try {
+    const { facts } = await f.submit(f.input([{ range: [{ text: 'Original first conclusion' }, { text: 'current task' }], summary }]))
+    const error: string = facts.regions[0].error
+    const shown = JSON.parse(error.slice(error.indexOf('['), error.indexOf(']', error.indexOf('reasons')) + error.slice(error.indexOf(']', error.indexOf('reasons'))).indexOf('}]') + 2))
+    expect(error).toMatch(/Protected blockers: 7; showing 4/)
+    expect(shown[0].reasons).toContain('latest_task_input')
   } finally { await f.dispose() }
 })
 
