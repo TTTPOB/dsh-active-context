@@ -58,9 +58,9 @@ function* stringLeaves(value: unknown, path: readonly (string | number)[] = []):
 export function endpointMatches(surface: SurfaceCapture, endpoint: TextEndpoint): EndpointMatch[] {
   const matches: EndpointMatch[] = []
   surface.messages.forEach((message, index) => {
-    if (message == null || !isEndpointCandidate(surface, index) || (endpoint.role !== undefined && message.role !== endpoint.role)) return
+    if (message == null || (endpoint.role !== undefined && message.role !== endpoint.role)) return
     const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
-    if (text.includes(endpoint.text)) matches.push({ index, role: message.role, text })
+    if (text.includes(endpoint.text) && isEndpointCandidate(surface, index)) matches.push({ index, role: message.role, text })
   })
   if (matches.length > 0 || (endpoint.role !== undefined && endpoint.role !== 'assistant')) return matches
   surface.messages.forEach((message, index) => {
