@@ -132,15 +132,21 @@ export async function preflightRegions(
           rejectProtected(surface, seqs, protection, inputIndex, 'preflight', agent, originalStart, originalEnd)
         }
         facts[inputIndex]!.retainedInstructionNodes = selection.instructions
-        const [headStart] = selection.spans[0]!
-        const placeholder = `History compressed; see the summary of seq ${surface.seqs[startIndex]}–${surface.seqs[endIndex]} above.`
-        for (const [start, end] of selection.spans) {
+        const spans = selection.spans.map(([start, end]) => {
           const measuredSegment = measurement.nodes.slice(start, end + 1)
-          segments.push({ input: start === headStart ? item : { range: item.range, summary: placeholder }, inputIndex,
-            start: surface.seqs[start]!, end: surface.seqs[end]!, endpointSeqs, seqs: surface.seqs.slice(start, end + 1),
-            events: surface.events.slice(start, end + 1), messages: surface.messages.slice(start, end + 1),
+          return { start, end,
             shadowedRouteTokens: measuredSegment.reduce((sum, node) => sum + node.tokens, 0),
-            shadowedHeuristicTokens: measuredSegment.reduce((sum, node) => sum + node.heuristicTokens, 0) })
+            shadowedHeuristicTokens: measuredSegment.reduce((sum, node) => sum + node.heuristicTokens, 0) }
+        })
+        // The native shrink check compares a summary with its own segment, so the summary replaces the largest one.
+        const primary = spans.reduce((best, span) => span.shadowedRouteTokens > best.shadowedRouteTokens ? span : best)
+        const reference = (start: number) => `History compressed; see the summary of seq ${surface.seqs[startIndex]}–${surface.seqs[endIndex]} ${start < primary.start ? 'below' : 'above'}.`
+        // The summary commits first so a reference never points to a missing summary.
+        for (const span of [primary, ...spans.filter(span => span !== primary)]) {
+          segments.push({ input: span === primary ? item : { range: item.range, summary: reference(span.start) }, inputIndex,
+            start: surface.seqs[span.start]!, end: surface.seqs[span.end]!, endpointSeqs, seqs: surface.seqs.slice(span.start, span.end + 1),
+            events: surface.events.slice(span.start, span.end + 1), messages: surface.messages.slice(span.start, span.end + 1),
+            shadowedRouteTokens: span.shadowedRouteTokens, shadowedHeuristicTokens: span.shadowedHeuristicTokens })
         }
       } catch (error) {
         if (!(error instanceof RegionSelectionError)) throw error
@@ -360,7 +366,9 @@ export async function submitRegions(
           fact.skippedSegments++
           continue
         }
-        fact.error = message
+        fact.error = primary && closedShrinkFailure && region.segments.length > 1
+          ? `${message}. Kept instructions split this region into ${region.segments.length} history segments; the summary replaces only the largest one, which has ${segment.shadowedRouteTokens} of the region's ${region.segments.reduce((sum, item) => sum + item.shadowedRouteTokens, 0)} tokens. Write a shorter summary or choose a range with a larger segment.`
+          : message
         fact.status = fact.source === undefined ? 'failed' : 'committed_with_error'
         // A durable summary without observable replacement cannot confirm the commit outcome.
         if (observed?.replacementSeq === undefined && (result !== undefined || (observed !== undefined

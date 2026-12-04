@@ -1,6 +1,7 @@
+import { isDeepStrictEqual } from 'node:util'
 import { expect, it } from 'vitest'
 import { createMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
 import { providerFixture } from './provider-fixture.ts'
 
 function instruction(session: Session, text: string) {
@@ -9,11 +10,11 @@ function instruction(session: Session, text: string) {
   }), { surfaceOp: 'append' })
 }
 
-function history(session: Session, shortMiddle = false) {
+function history(session: Session, shortMiddle = false, shortHead = false) {
   const work = (text: string) => session.append('assistant/message', { turn: 3, step: 1, stream: [],
     message: createMessage({ role: 'assistant', content: [{ type: 'text', text }], source: { kind: 'model', provider: 'author', model: 'working' } }),
   }, { surfaceOp: 'append' })
-  return [work('Original first conclusion ' + 'head detail '.repeat(200)), instruction(session, 'Keep instruction A verbatim.'),
+  return [work('Original first conclusion ' + (shortHead ? 'opening request '.repeat(60) : 'head detail '.repeat(200))), instruction(session, 'Keep instruction A verbatim.'),
     work(shortMiddle ? 'Tiny middle' : 'Original middle conclusion ' + 'middle detail '.repeat(200)), instruction(session, 'Keep instruction B verbatim.'),
     work('Original last conclusion ' + 'tail detail '.repeat(200))] as const
 }
@@ -29,16 +30,20 @@ it('commits one region across two instructions, preserving their seqs, content a
     expect(result.isError, JSON.stringify(result)).toBe(false)
     const log = f.session.snapshotEvents()
     const transactions = log.filter(event => event.type === 'compaction/summary')
-    expect(transactions.map(event => event.data.shadowedSeqs)).toEqual([0, 2, 4].map(index => [original[index]!.seq]))
-    expect(transactions[0]!.data.summary).toEqual([{ type: 'text', text: summary }])
-    for (const event of transactions.slice(1)) {
+    expect(transactions.map(event => event.data.shadowedSeqs).toSorted((a, b) => a[0]! - b[0]!)).toEqual([0, 2, 4].map(index => [original[index]!.seq]))
+    // The middle segment is the largest, so it carries the authored summary.
+    const authored = transactions.find(event => isDeepStrictEqual(event.data.shadowedSeqs, [original[2].seq]))!
+    expect(authored.data.summary).toEqual([{ type: 'text', text: summary }])
+    expect(transactions[0]).toBe(authored)
+    for (const event of transactions.filter(event => event !== authored)) {
       expect(event.data.summary).toHaveLength(1)
       expect(event.data.summary[0]).toMatchObject({ type: 'text', text: expect.stringContaining(String(original[0].seq)) })
     }
-    const replacements = transactions.map(transaction => log.find(event => event.type === 'user/message' && event.sourceEventSeqs?.includes(transaction.seq))!.seq)
+    const replacementOf = (seq: SessionSeq) => log.find(event => event.type === 'user/message' && event.sourceEventSeqs?.includes(seq))!.seq
+    const replacements = transactions.map(transaction => replacementOf(transaction.seq))
+    const [head, middle, tail] = [0, 2, 4].map(index => replacementOf(transactions.find(event => event.data.shadowedSeqs[0] === original[index]!.seq)!.seq))
     const live = f.session.surface.nodes
-    expect(live.slice(live.indexOf(replacements[0]!), live.indexOf(replacements[2]!) + 1))
-      .toEqual([replacements[0], original[1].seq, replacements[1], original[3].seq, replacements[2]])
+    expect(live.slice(live.indexOf(head!), live.indexOf(tail!) + 1)).toEqual([head, original[1].seq, middle, original[3].seq, tail])
     for (const event of [original[1], original[3]]) {
       expect(f.session.eventAt(event.seq)).toEqual(event)
       expect(f.session.deriveEventMessage(f.session.eventAt(event.seq)!)).toEqual(event.data)
@@ -46,7 +51,7 @@ it('commits one region across two instructions, preserving their seqs, content a
     const tokens = f.ctx.tokenMeter.measure(f.session).nodes.filter(node => replacements.includes(node.seq)).reduce((sum, node) => sum + node.tokens, 0)
     expect(facts.regions[0]).toMatchObject({ status: 'committed', range, source_start_seq: original[0].seq, source_end_seq: original[4].seq,
       retained_instruction_nodes: 2, placeholder_segments: 2, skipped_segments: 0, replacement_tokens: tokens,
-      readback: { summary_seq: transactions[0]!.seq } })
+      readback: { summary_seq: authored.seq } })
     expect(facts.execution_order).toEqual([0])
     expect(f.adapter.calls).toBe(0)
   } finally { await f.dispose() }
@@ -64,6 +69,40 @@ it('skips a small placeholder segment and still commits a later segment', async 
     expect(log.filter(event => event.type === 'compaction/summary').map(event => event.data.shadowedSeqs)).toEqual([[original[0].seq], [original[4].seq]])
     expect(log.filter(event => event.type === 'compaction/end' && event.data.error !== undefined)).toHaveLength(1)
     expect(f.session.surface.nodes).toContain(original[2].seq)
+  } finally { await f.dispose() }
+})
+
+it('puts the summary on the largest history segment when a small segment precedes the first instruction', async () => {
+  let original!: ReturnType<typeof history>
+  const f = await providerFixture(session => { original = history(session, false, true) })
+  try {
+    const long = 'Preserved the completed conclusions with their evidence. '.repeat(30)
+    const { result, facts } = await f.submit(f.input([{ range, summary: long }]))
+    expect(result.isError, JSON.stringify(result)).toBe(false)
+    const log = f.session.snapshotEvents()
+    const transactions = log.filter(event => event.type === 'compaction/summary')
+    const authored = transactions.find(event => event.data.summary[0]?.type === 'text' && event.data.summary[0].text === long)!
+    expect(authored.data.shadowedSeqs).not.toContain(original[0].seq)
+    expect(facts.regions[0]).toMatchObject({ status: 'committed', readback: { summary_seq: authored.seq } })
+    const live = f.session.surface.nodes
+    const summaryNode = log.find(event => event.type === 'user/message' && event.sourceEventSeqs?.includes(authored.seq))!.seq
+    const references = transactions.filter(event => event !== authored)
+    expect(references.map(event => event.data.shadowedSeqs[0])).toEqual([original[0].seq, original[4].seq])
+    for (const transaction of references) {
+      const node = log.find(event => event.type === 'user/message' && event.sourceEventSeqs?.includes(transaction.seq))!.seq
+      const text = transaction.data.summary[0]?.type === 'text' ? transaction.data.summary[0].text : ''
+      expect(text).toMatch(live.indexOf(node) < live.indexOf(summaryNode) ? /below\.$/ : /above\.$/)
+    }
+  } finally { await f.dispose() }
+})
+
+it('explains a summary that is larger than every history segment in terms of the whole region', async () => {
+  const f = await providerFixture(session => { history(session) })
+  try {
+    const { facts } = await f.submit(f.input([{ range, summary: 'Too long. '.repeat(2000) }]))
+    expect(facts.regions[0]).toMatchObject({ status: 'failed' })
+    expect(facts.regions[0].error).toMatch(/summary replaces only the largest one, which has \d+ of the region's \d+ tokens/)
+    expect(f.session.snapshotEvents().filter(event => event.type === 'compaction/summary')).toEqual([])
   } finally { await f.dispose() }
 })
 

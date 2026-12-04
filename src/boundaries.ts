@@ -110,7 +110,7 @@ export function renderSurfaceMap(
     const omitted = groups.length - ordered.length
     const nodes = hardNodes - ordered.reduce((sum, group) => sum + group.count, 0)
     return core + '\nSelectable ranges are completed history, largest first, with estimated tokens. Each endpoint pair was verified against the current context; submit it unchanged as one region, or choose a finer range inside it. '
-      + 'Instruction messages inside a range stay in place after your summary; do not repeat them. B labels and protected clues are not endpoints. Submissions are validated again.\n'
+      + 'Instruction messages inside a range stay in place; do not repeat them in your summary. B labels and protected clues are not endpoints. Submissions are validated again.\n'
       + 'Selectable historical ranges: ' + JSON.stringify(shown)
       + (shown.length === measured.length ? '' : `\nOmitted ${measured.length - shown.length} selectable ranges (${total - shown.reduce((sum, item) => sum + item.tokens, 0)} tokens).`)
       + (unavailable === undefined ? '' : '\n' + unavailable + '.')
