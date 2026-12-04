@@ -1,6 +1,7 @@
 /** ACP protection and exact tool-pair checks over current interpreted Surface nodes. */
 import type { Message, ToolCallId } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent, SessionSeq } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionSeq } from '@deepseek-ai/dsh-session'
+import { toolPairingBalancedBefore, toolPairingBalancedAfter } from '@deepseek-ai/dsh-compaction'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionCaptureReader, SessionObservation } from '@deepseek-ai/dsh-session-query'
 import type { AcpConfig } from './types.ts'
@@ -95,8 +96,8 @@ export function protectedNodes(
 /** A selection failure can be reported without hiding a host/service failure. */
 export class RegionSelectionError extends Error {}
 
-/** Complete all intersecting tool spans, retaining known bounds when a counterpart is missing. */
-export function expandToolPairs(messages: readonly (Message | null)[], start: number, end: number): { start: number; end: number; missingCounterpart: boolean } {
+/** Index intersecting tool spans once for closure checks over a captured Surface. */
+export function expandToolPairs(messages: readonly (Message | null)[]) {
   const pending = new Map<ToolCallId, number[]>()
   const pairs: [number, number][] = []
   const missing = new Set<number>()
@@ -112,19 +113,54 @@ export function expandToolPairs(messages: readonly (Message | null)[], start: nu
     }
   })
   for (const calls of pending.values()) for (const index of calls) missing.add(index)
-  let previousStart: number
-  let previousEnd: number
-  do {
-    previousStart = start
-    previousEnd = end
-    // A plain-text node between a call and its result also cuts that tool span.
-    for (const [call, result] of pairs) {
-      if (call > end || result < start) continue
-      start = Math.min(start, call)
-      end = Math.max(end, result)
-    }
-  } while (start !== previousStart || end !== previousEnd)
-  return { start, end, missingCounterpart: [...missing].some(index => index >= start && index <= end) }
+  const spans: [number, number][] = []
+  for (const [call, result] of pairs.sort((a, b) => a[0] - b[0])) {
+    const previous = spans.at(-1)
+    if (previous !== undefined && previous[1] >= call) previous[1] = Math.max(previous[1], result)
+    else spans.push([call, result])
+  }
+  // Index interior positions too: even text alone can cut a tool span.
+  const spanAt: ([number, number] | undefined)[] = []
+  for (const span of spans) for (let index = span[0]; index <= span[1]; index++) spanAt[index] = span
+  const missingBefore = [0]
+  for (let index = 0; index < messages.length; index++) missingBefore.push(missingBefore[index]! + Number(missing.has(index)))
+  return (left: number, right: number) => {
+    const start = spanAt[left]?.[0] ?? left
+    const end = spanAt[right]?.[1] ?? right
+    return { start, end, missingCounterpart: missingBefore[end + 1] !== missingBefore[start] }
+  }
+}
+
+export function isPassthroughInstruction(reasons: readonly ProtectionReason[]): boolean {
+  return reasons.length === 1 && reasons[0] === 'live_instructions'
+}
+
+export function balancedCuts(session: Session, surface: SurfaceCapture, start: number, end: number): boolean {
+  return toolPairingBalancedBefore(session, surface.seqs[start]!) && toolPairingBalancedAfter(session, surface.seqs[end]!)
+}
+
+/** Split a tool-complete range only where the protected instructions can stay untouched. */
+export function selectionSegments(
+  session: Session, surface: SurfaceCapture, protection: ReadonlyMap<SessionSeq, readonly ProtectionReason[]>,
+  expand: ReturnType<typeof expandToolPairs>, start: number, end: number,
+): { spans: [number, number][]; instructions: number } | undefined {
+  const spans: [number, number][] = []
+  let first = start
+  let instructions = 0
+  for (let index = start; index <= end; index++) {
+    const reasons = protection.get(surface.seqs[index]!)
+    if (reasons === undefined) continue
+    if (!isPassthroughInstruction(reasons)) return undefined
+    if (first < index) spans.push([first, index - 1])
+    first = index + 1
+    instructions++
+  }
+  if (first <= end) spans.push([first, end])
+  if (instructions > 0 && spans.some(([left, right]) => {
+    const expanded = expand(left, right)
+    return expanded.start !== left || expanded.end !== right || expanded.missingCounterpart || !balancedCuts(session, surface, left, right)
+  })) return undefined
+  return { spans, instructions }
 }
 
 /** Each selected call occurrence must have exactly one selected matching result. */

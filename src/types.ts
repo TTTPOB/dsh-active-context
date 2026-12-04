@@ -4,7 +4,6 @@ import type { BasicCompactionConfig, ResolvedConfig as BasicResolvedConfig } fro
 import type { CompactionId, CompactionResult } from '@deepseek-ai/dsh-compaction'
 import type { ContentBlock, Message, ToolCallId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
-import type { TokenMeasurement } from '@deepseek-ai/dsh-token-meter'
 import type { ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 
 /** Literal substring of eligible message text, falling back on zero text hits to decoded assistant argument strings; optional actual role. */
@@ -72,22 +71,28 @@ export interface ExecutionIdentity {
   readonly transport?: 'ptc'
 }
 
-/** Preflight fixes one expanded selection and its interpreted messages. */
-export interface ResolvedRegion {
+/** One independently revalidated native replacement within a model selection. */
+export interface ResolvedSegment {
   readonly input: RegionInput
   readonly inputIndex: number
-  readonly expanded: boolean
   readonly start: SessionSeq
   readonly end: SessionSeq
   readonly endpointSeqs: readonly [SessionSeq, SessionSeq]
-  readonly startIndex: number
-  readonly endIndex: number
   readonly seqs: readonly SessionSeq[]
   readonly events: readonly SessionEvent[]
   readonly messages: readonly (Message | null)[]
-  readonly measurement: TokenMeasurement
   readonly shadowedRouteTokens: number
   readonly shadowedHeuristicTokens: number
+}
+
+/** Preflight fixes the expanded logical selection and its ordered native replacements. */
+export interface ResolvedRegion {
+  readonly inputIndex: number
+  readonly startIndex: number
+  readonly endIndex: number
+  readonly endpointSeqs: readonly [SessionSeq, SessionSeq]
+  readonly seqs: readonly SessionSeq[]
+  readonly segments: readonly ResolvedSegment[]
 }
 
 /** Actual replacement evidence remains available even if native closing throws. */
@@ -99,14 +104,17 @@ export interface RegionFact {
   compactionId?: CompactionId
   replacementSeq?: SessionSeq
   result?: CompactionResult
-  /** Actual expanded source bounds, populated only after observing the replacement. */
+  /** Full logical selection bounds, populated only after observing a replacement. */
   source?: { readonly sessionId: SessionId; readonly startSeq: SessionSeq; readonly endSeq: SessionSeq }
   replacementRouteTokens?: number
   replacementHeuristicTokens?: number
   error?: string
   readonly shadowedSeqs: readonly SessionSeq[]
-  readonly shadowedRouteTokens: number
-  readonly shadowedHeuristicTokens: number
+  shadowedRouteTokens: number
+  shadowedHeuristicTokens: number
+  retainedInstructionNodes: number
+  placeholderSegments: number
+  skippedSegments: number
 }
 
 /** Final body outcome, before the tool registry's cancellation and post policies. */

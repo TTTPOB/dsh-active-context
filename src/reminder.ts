@@ -4,9 +4,8 @@ import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
-import type { TokenMeasurement } from '@deepseek-ai/dsh-token-meter'
 import { protectedNodes, sampleSurface, type SurfaceCapture } from './protection.ts'
-import { renderProtectionMap } from './boundaries.ts'
+import { renderSurfaceMap } from './boundaries.ts'
 import type { AcpConfig, PreStepFrame, ReminderBasicConfig, ReminderHooks } from './types.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -30,17 +29,16 @@ function previouslyReminded(session: Session): boolean {
   return false
 }
 
-function notice(ctx: Context, config: AcpConfig, measurement: TokenMeasurement, nativeAt: number, surface: SurfaceCapture, frame: PreStepFrame): UserMessage {
+function notice(ctx: Context, config: AcpConfig, nativeAt: number, surface: SurfaceCapture, frame: PreStepFrame): UserMessage {
   const protection = protectedNodes(surface, frame, config, 'pre-step')
+  const session = frame.agent.session
+  const measurement = ctx.tokenMeter.measure(session)
   const core = 'Host context maintenance notice: context pressure is high.\n'
     + `T≈${measurement.totalTokens} tokens; native automatic compaction threshold H=${nativeAt}.\n`
     + 'Use context_compress to summarize completed work that no longer needs verbatim history. '
     + 'Prefer a complete multi-message work phase over isolated reports. '
     + `Select 1–${config.maxRegions} non-overlapping regions using distinctive literal text endpoints; read back history if needed. `
-    + 'Every range must stay in one section between protected boundaries; any finer range within that section is allowed. '
-    + 'The map does not prescribe compression ranges. B labels and protected clues identify boundaries, not selectable endpoints; choose actual text + optional role from messages inside a section. '
-    + 'Tool-span completion can reach protection and reject a range; this current map does not replace validation. '
-    + 'New input/current entering Step is not in this pre-step Surface map and cannot be selected. Current executing Step is always a hard rejection. '
+    + 'New input/current entering Step is not in this pre-step Surface map and cannot be selected. '
     + 'Submit one standalone native call, or one PTC run_code with code exactly return await tools.context_compress(<JSON literal>);. No other statements, task prose or tools.'
   let message = createUserMessage({
     content: [{ type: 'text', text: core }],
@@ -51,7 +49,7 @@ function notice(ctx: Context, config: AcpConfig, measurement: TokenMeasurement, 
     return ctx.tokenMeter.estimateMessage(message) <= config.reminderMaxTokens
       && Buffer.byteLength(JSON.stringify(message), 'utf8') <= config.reminderMaxBytes
   }
-  const text = renderProtectionMap(core, surface, protection, fits)
+  const text = renderSurfaceMap(core, surface, protection, session, measurement, fits)
   if (text !== undefined) {
     message = { ...message, content: [{ type: 'text', text }] }
   } else {
@@ -148,7 +146,7 @@ export function installReminder(ctx: Context, config: AcpConfig, basic: Reminder
       } else episode = episodeFor(session)
       if (episode.reminded || measurement.totalTokens < nudgeAtTokens) return decision
       const message = await ctx.sessionQuery.captureSession(frame.agent.id, (reader, observation) =>
-        notice(ctx, config, measurement, nativeAt, sampleSurface(frame.agent, reader, observation), frame), { projectionMode: 'none' })
+        notice(ctx, config, nativeAt, sampleSurface(frame.agent, reader, observation), frame), { projectionMode: 'none' })
       episode.candidate = message.id
       return { ...decision, messages: [...decision.messages, message] }
     },

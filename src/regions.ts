@@ -3,14 +3,14 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
-import { SessionSeq, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
-import { CompactionId, toolPairingBalancedBefore, toolPairingBalancedAfter } from '@deepseek-ai/dsh-compaction'
+import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { CompactionId } from '@deepseek-ai/dsh-compaction'
 import type {} from '@deepseek-ai/dsh-token-meter'
-import { assertCompleteToolPairs, expandToolPairs, RegionSelectionError, protectedNodes, sampleSurface, type ProtectionReason, type SurfaceCapture } from './protection.ts'
+import { assertCompleteToolPairs, balancedCuts, expandToolPairs, RegionSelectionError, protectedNodes, sampleSurface, selectionSegments, type ProtectionReason, type SurfaceCapture } from './protection.ts'
 import { literalClue, safeSplitRanges } from './boundaries.ts'
 import { endpointClues, endpointMatches } from './endpoints.ts'
 import type { ActiveCompactionEngine } from './provider.ts'
-import type { AcpConfig, AcpState, BatchFacts, CompressInput, ExecutionIdentity, RegionFact, RenderedStatus, ResolvedRegion, TextEndpoint } from './types.ts'
+import type { AcpConfig, AcpState, BatchFacts, CompressInput, ExecutionIdentity, RegionFact, RenderedStatus, ResolvedRegion, ResolvedSegment, TextEndpoint } from './types.ts'
 import type { ToolExecutionFailure, ToolRunContext } from '@deepseek-ai/dsh-tools'
 
 /** Reject malformed author budgets before any native compaction transaction starts. */
@@ -34,7 +34,7 @@ function validateInput(ctx: Context, input: CompressInput, config: AcpConfig): v
   }
 }
 
-/** Scan every current node; multiple matching blocks within one node count once. */
+/** Scan every current node for a unique endpoint. */
 function resolveEndpoint(surface: SurfaceCapture, endpoint: TextEndpoint, regionIndex: number, position: number): number {
   const matches = endpointMatches(surface, endpoint)
   if (matches.length === 1) return matches[0]!.index
@@ -45,20 +45,19 @@ function resolveEndpoint(surface: SurfaceCapture, endpoint: TextEndpoint, region
     const roleMismatch = actualRoles.length === 0 ? ''
       : ' Role mismatch: this text exists under actual_roles, not the requested role; no role was changed.'
     throw new RegionSelectionError(
-      `ACP: region ${regionIndex} endpoint ${position} has no match: text was not found in any eligible message text block or decoded assistant tool-call string value${endpoint.role === undefined ? '' : ' with the requested role'}. Never choose endpoints from any context_compress arguments (including earlier failed/partial calls) or run_code code that calls context_compress; neither is searched. Reasoning and ACP notices/status/results are not searchable.${roleMismatch} Copy a contiguous literal substring from one message text block without rewording; for a tool-call argument, use only its string value, without the key name or JSON quotes. ${JSON.stringify({ text: bounded(endpoint.text), role: endpoint.role, actual_roles: actualRoles.length === 0 ? undefined : actualRoles, candidate_count: 0 })}`,
+      `ACP: region ${regionIndex} endpoint ${position} has no match: text was not found in any eligible message text or decoded assistant tool-call string value${endpoint.role === undefined ? '' : ' with the requested role'}. Never choose endpoints from any context_compress arguments (including earlier failed/partial calls) or run_code code that calls context_compress; neither is searched. Reasoning and ACP notices/status/results are not searchable.${roleMismatch} Copy a contiguous literal substring from one message without rewording; for a tool-call argument, use only its string value, without the key name or JSON quotes. ${JSON.stringify({ text: bounded(endpoint.text), role: endpoint.role, actual_roles: actualRoles.length === 0 ? undefined : actualRoles, candidate_count: 0 })}`,
     )
   }
   const clues = endpointClues(surface, endpoint, matches)
-  throw new RegionSelectionError(`ACP: region ${regionIndex} endpoint ${position} is ambiguous in eligible current derived message text blocks or decoded assistant tool-call string values (text first; case-sensitive literal substring, no normalization; ACP pressure/status displays and context_compress results excluded as endpoints). Choose more distinctive text or add role. ${JSON.stringify({ text: bounded(endpoint.text), role: endpoint.role, candidate_count: matches.length, shown: clues.length, clues })}`)
+  throw new RegionSelectionError(`ACP: region ${regionIndex} endpoint ${position} is ambiguous in eligible current derived message text or decoded assistant tool-call string values (text first; case-sensitive literal substring, no normalization; ACP pressure/status displays and context_compress results excluded as endpoints). Choose more distinctive text or add role. ${JSON.stringify({ text: bounded(endpoint.text), role: endpoint.role, candidate_count: matches.length, shown: clues.length, clues })}`)
 }
 
 /** Report bounded blocker text and reasons without introducing another selection interface. */
-function assertUnprotected(
+function rejectProtected(
   surface: SurfaceCapture, seqs: readonly SessionSeq[], protection: ReadonlyMap<SessionSeq, readonly ProtectionReason[]>,
   regionIndex: number, phase: 'preflight' | 'revalidation', agent: Agent, originalStart: number, originalEnd: number,
-): void {
+): never {
   const blocked = seqs.filter(seq => protection.has(seq))
-  if (blocked.length === 0) return
   const blockers = blocked.slice(0, 4).map(seq => {
     const index = surface.seqs.indexOf(seq)
     const message = surface.messages[index]
@@ -99,11 +98,13 @@ export async function preflightRegions(
   return ctx.sessionQuery.captureSession(agent.id, (reader, observation) => {
     const surface = sampleSurface(agent, reader, observation)
     const protection = protectedNodes(surface, identity, config)
+    const expand = expandToolPairs(surface.messages)
     const measurement = ctx.tokenMeter.measure(agent.session)
     if (!isDeepStrictEqual(measurement.nodes.map(node => node.seq), surface.seqs)) throw new Error('ACP: Surface changed during preflight; select current text again')
     const facts: RegionFact[] = input.regions.map((item, inputIndex) => ({
       inputIndex, range: item.range, expanded: false, status: 'not_attempted',
       shadowedSeqs: [], shadowedRouteTokens: 0, shadowedHeuristicTokens: 0,
+      retainedInstructionNodes: 0, placeholderSegments: 0, skippedSegments: 0,
     }))
     const resolved: ResolvedRegion[] = []
     input.regions.forEach((item, inputIndex) => {
@@ -112,25 +113,35 @@ export async function preflightRegions(
         const originalStart = resolveEndpoint(surface, item.range[0]!, inputIndex, 0)
         const originalEnd = resolveEndpoint(surface, item.range[1]!, inputIndex, 1)
         if (originalEnd < originalStart) throw new RegionSelectionError(`ACP: region ${inputIndex} endpoints are reversed`)
-        const { start: startIndex, end: endIndex, missingCounterpart } = expandToolPairs(surface.messages, originalStart, originalEnd)
+        const { start: startIndex, end: endIndex, missingCounterpart } = expand(originalStart, originalEnd)
         const seqs = surface.seqs.slice(startIndex, endIndex + 1)
         const measured = measurement.nodes.slice(startIndex, endIndex + 1)
-        const region: ResolvedRegion = {
-          input: item, inputIndex, expanded: startIndex !== originalStart || endIndex !== originalEnd,
-          start: seqs[0]!, end: seqs.at(-1)!, endpointSeqs: [surface.seqs[originalStart]!, surface.seqs[originalEnd]!], startIndex, endIndex, seqs,
-          events: surface.events.slice(startIndex, endIndex + 1), messages: surface.messages.slice(startIndex, endIndex + 1), measurement,
+        const segments: ResolvedSegment[] = []
+        const endpointSeqs = [surface.seqs[originalStart]!, surface.seqs[originalEnd]!] as const
+        facts[inputIndex] = { ...fact, expanded: startIndex !== originalStart || endIndex !== originalEnd, shadowedSeqs: seqs,
           shadowedRouteTokens: measured.reduce((sum, node) => sum + node.tokens, 0),
-          shadowedHeuristicTokens: measured.reduce((sum, node) => sum + node.heuristicTokens, 0),
-        }
-        facts[inputIndex] = { ...fact, expanded: region.expanded, shadowedSeqs: seqs,
-          shadowedRouteTokens: region.shadowedRouteTokens, shadowedHeuristicTokens: region.shadowedHeuristicTokens }
+          shadowedHeuristicTokens: measured.reduce((sum, node) => sum + node.heuristicTokens, 0) }
         // Keep known selections for conflicts even when pairing or protection rejects them.
-        resolved.push(region)
+        resolved.push({ inputIndex, startIndex, endIndex, seqs, endpointSeqs, segments })
         if (missingCounterpart) throw new RegionSelectionError(`ACP: region ${inputIndex} tool call/result counterpart is missing from the current context`)
-        if (!toolPairingBalancedBefore(agent.session, region.start) || !toolPairingBalancedAfter(agent.session, region.end)) {
+        if (!balancedCuts(agent.session, surface, startIndex, endIndex)) {
           throw new RegionSelectionError(`ACP: region ${inputIndex} cannot complete balanced native tool-pair boundaries in the current context`)
         }
-        assertUnprotected(surface, seqs, protection, inputIndex, 'preflight', agent, originalStart, originalEnd)
+        const selection = selectionSegments(agent.session, surface, protection, expand, startIndex, endIndex)
+        if (selection === undefined || selection.spans.length === 0) {
+          rejectProtected(surface, seqs, protection, inputIndex, 'preflight', agent, originalStart, originalEnd)
+        }
+        facts[inputIndex]!.retainedInstructionNodes = selection.instructions
+        const [headStart, headEnd] = selection.spans[0]!
+        const placeholder = `Summarized above (seq ${surface.seqs[headStart]}–${surface.seqs[headEnd]}); instructions kept in place.`
+        for (const [start, end] of selection.spans) {
+          const measuredSegment = measurement.nodes.slice(start, end + 1)
+          segments.push({ input: start === headStart ? item : { range: item.range, summary: placeholder }, inputIndex,
+            start: surface.seqs[start]!, end: surface.seqs[end]!, endpointSeqs, seqs: surface.seqs.slice(start, end + 1),
+            events: surface.events.slice(start, end + 1), messages: surface.messages.slice(start, end + 1),
+            shadowedRouteTokens: measuredSegment.reduce((sum, node) => sum + node.tokens, 0),
+            shadowedHeuristicTokens: measuredSegment.reduce((sum, node) => sum + node.heuristicTokens, 0) })
+        }
       } catch (error) {
         if (!(error instanceof RegionSelectionError)) throw error
         facts[inputIndex]!.status = 'failed'
@@ -163,37 +174,36 @@ export async function preflightRegions(
 }
 
 /** Re-resolve each original node list after earlier native replacements. */
-async function revalidate(ctx: Context, agent: Agent, identity: ExecutionIdentity, region: ResolvedRegion, config: AcpConfig): Promise<void> {
+async function revalidate(ctx: Context, agent: Agent, identity: ExecutionIdentity, region: ResolvedRegion, segment: ResolvedSegment, config: AcpConfig): Promise<void> {
   await ctx.sessionQuery.captureSession(agent.id, (reader, observation) => {
     const surface = sampleSurface(agent, reader, observation)
-    const start = surface.seqs.indexOf(region.start)
-    const end = surface.seqs.indexOf(region.end)
-    if (start < 0 || end < start || !isDeepStrictEqual(surface.seqs.slice(start, end + 1), region.seqs)
-      || !isDeepStrictEqual(surface.events.slice(start, end + 1), region.events)
-      || !isDeepStrictEqual(surface.messages.slice(start, end + 1), region.messages)) {
+    const start = surface.seqs.indexOf(segment.start)
+    const end = surface.seqs.indexOf(segment.end)
+    if (start < 0 || end < start || !isDeepStrictEqual(surface.seqs.slice(start, end + 1), segment.seqs)
+      || !isDeepStrictEqual(surface.events.slice(start, end + 1), segment.events)
+      || !isDeepStrictEqual(surface.messages.slice(start, end + 1), segment.messages)) {
       throw new RegionSelectionError(`ACP: target ${region.inputIndex} changed since preflight; select current text again`)
     }
     const protection = protectedNodes(surface, identity, config)
-    assertUnprotected(surface, region.seqs, protection, region.inputIndex, 'revalidation', agent,
-      surface.seqs.indexOf(region.endpointSeqs[0]), surface.seqs.indexOf(region.endpointSeqs[1]))
+    if (segment.seqs.some(seq => protection.has(seq))) {
+      const originalStart = surface.seqs.indexOf(segment.endpointSeqs[0])
+      const originalEnd = surface.seqs.indexOf(segment.endpointSeqs[1])
+      rejectProtected(surface, segment.seqs, protection, region.inputIndex, 'revalidation', agent,
+        originalStart < 0 ? start : originalStart, originalEnd < 0 ? end : originalEnd)
+    }
     assertCompleteToolPairs(surface.messages.slice(start, end + 1))
   }, { projectionMode: 'none' })
 }
 
 /** Reconcile native append evidence, including a replacement followed by a closing failure. */
-function observeCommit(fact: RegionFact, emitted: readonly SessionEvent[], sessionId: SessionId): boolean {
+function observeCommit(segment: ResolvedSegment, emitted: readonly SessionEvent[]) {
   const summary = emitted.find(event => event.type === 'compaction/summary'
-    && isDeepStrictEqual(event.data.shadowedSeqs, fact.shadowedSeqs))
-  if (summary?.type !== 'compaction/summary') return false
-  fact.compactionId = summary.data.compactionId
+    && isDeepStrictEqual(event.data.shadowedSeqs, segment.seqs))
+  if (summary?.type !== 'compaction/summary') return undefined
   const replacement = emitted.find(event => event.type === 'user/message'
     && event.surfaceOp !== 'append'
     && event.sourceEventSeqs?.includes(summary.seq))
-  if (replacement !== undefined) {
-    fact.replacementSeq = replacement.seq
-    fact.source = { sessionId, startSeq: summary.data.shadowedSeqs[0]!, endSeq: summary.data.shadowedSeqs.at(-1)! }
-  }
-  return replacement !== undefined
+  return { compactionId: summary.data.compactionId, replacementSeq: replacement?.seq }
 }
 
 /** Expected region failures remain tool errors without losing successful commits. */
@@ -230,6 +240,9 @@ export function renderBatchFacts(facts: BatchFacts, config: AcpConfig, finalErro
       input_index: fact.inputIndex, status: fact.status, range: fact.range, expanded: fact.expanded || undefined,
       source_session_id: fact.source?.sessionId, source_start_seq: fact.source?.startSeq, source_end_seq: fact.source?.endSeq,
       nodes: fact.shadowedSeqs.length,
+      retained_instruction_nodes: fact.retainedInstructionNodes,
+      placeholder_segments: fact.placeholderSegments,
+      skipped_segments: fact.skippedSegments,
       shadowed_tokens: fact.shadowedRouteTokens,
       replacement_tokens: fact.replacementRouteTokens,
       readback: fact.result === undefined ? undefined : {
@@ -278,6 +291,8 @@ export async function submitRegions(
       source: { sessionId: agent.id, startSeq: reservedSeq, endSeq: reservedSeq },
       replacementRouteTokens: Number.MAX_SAFE_INTEGER,
       replacementHeuristicTokens: Number.MAX_SAFE_INTEGER,
+      placeholderSegments: fact.retainedInstructionNodes,
+      skippedSegments: fact.retainedInstructionNodes,
       result: { compactionId: reservedId, startSeq: reservedSeq, summarySeq: reservedSeq,
         endSeq: reservedSeq, summary: [], shadowedRange: { start: reservedSeq, end: reservedSeq },
         shadowedSeqs: [], shadowedTokenCount: fact.shadowedHeuristicTokens },
@@ -292,45 +307,77 @@ export async function submitRegions(
   const ordered = [...regions].sort((a, b) => b.startIndex - a.startIndex)
   for (const region of ordered) {
     const fact = facts.regions[region.inputIndex]!
-    const emitted: SessionEvent[] = []
-    const dispose = ctx.on('session/event', (session, event) => {
-      if (session === agent.session) emitted.push(event)
-    })
-    try {
-      exec.signal.throwIfAborted()
-      await revalidate(ctx, agent, identity, region, config)
-      exec.signal.throwIfAborted()
-      facts.executionOrder.push(region.inputIndex)
-      fact.result = await engine.compactPrewritten(region, agent, identity, exec.signal)
-      fact.compactionId = fact.result.compactionId
-      if (!observeCommit(fact, emitted, agent.id)) throw new Error('ACP: native result has no observable replacement; commit is unconfirmed')
-      fact.status = 'committed'
-      const replacement = ctx.tokenMeter.measure(agent.session).nodes.find(node => node.seq === fact.replacementSeq)
-      if (replacement !== undefined) {
-        fact.replacementRouteTokens = replacement.tokens
-        fact.replacementHeuristicTokens = replacement.heuristicTokens
+    for (const [index, segment] of region.segments.entries()) {
+      const primary = index === 0
+      const emitted: SessionEvent[] = []
+      const dispose = ctx.on('session/event', (session, event) => {
+        if (session === agent.session) emitted.push(event)
+      })
+      let result: RegionFact['result']
+      let observed: ReturnType<typeof observeCommit>
+      const reconcileCommit = () => {
+        if (observed?.replacementSeq !== undefined) return observed.replacementSeq
+        observed = observeCommit(segment, emitted)
+        if (primary && observed !== undefined) fact.compactionId = observed.compactionId
+        const replacementSeq = observed?.replacementSeq
+        if (replacementSeq === undefined) return undefined
+        if (primary) {
+          const [startSeq, endSeq] = fact.retainedInstructionNodes > 0
+            ? region.endpointSeqs : [region.seqs[0]!, region.seqs.at(-1)!]
+          fact.source = { sessionId: agent.id, startSeq, endSeq }
+          fact.replacementSeq = replacementSeq
+          fact.shadowedRouteTokens = segment.shadowedRouteTokens
+          fact.shadowedHeuristicTokens = segment.shadowedHeuristicTokens
+        } else {
+          fact.placeholderSegments++
+          fact.shadowedRouteTokens += segment.shadowedRouteTokens
+          fact.shadowedHeuristicTokens += segment.shadowedHeuristicTokens
+        }
+        return replacementSeq
       }
-    } catch (error: unknown) {
-      fact.error = error instanceof Error ? error.message : String(error)
-      fact.status = observeCommit(fact, emitted, agent.id) ? 'committed_with_error' : 'failed'
-      // A durable summary without observable replacement cannot confirm the commit outcome.
-      if (fact.compactionId !== undefined && fact.replacementSeq === undefined
-        && (fact.result !== undefined || region.seqs.some(seq => !agent.session.surface.nodes.includes(seq)))) fact.status = 'unconfirmed'
-      const closedShrinkFailure = fact.compactionId === undefined
-        && fact.error.startsWith('summary is not smaller than the shadowed content (')
-        && emitted.some(event => event.type === 'compaction/end' && event.data.error !== undefined)
-      if (!exec.signal.aborted && fact.status !== 'unconfirmed'
-        && (error instanceof RegionSelectionError || closedShrinkFailure)) continue
-      facts.stopReason = fact.error
-      for (const remaining of facts.regions) {
-        if (remaining.status === 'not_attempted') remaining.error = 'Execution stopped: ' + fact.error
+      try {
+        exec.signal.throwIfAborted()
+        await revalidate(ctx, agent, identity, region, segment, config)
+        exec.signal.throwIfAborted()
+        if (primary) facts.executionOrder.push(region.inputIndex)
+        result = await engine.compactPrewritten(segment, agent, identity, exec.signal)
+        if (primary) fact.result = result
+        const replacementSeq = reconcileCommit()
+        if (replacementSeq === undefined) throw new Error('ACP: native result has no observable replacement; commit is unconfirmed')
+        fact.status = 'committed'
+        const replacement = ctx.tokenMeter.measure(agent.session).nodes.find(node => node.seq === replacementSeq)
+        if (replacement !== undefined) {
+          fact.replacementRouteTokens = (fact.replacementRouteTokens ?? 0) + replacement.tokens
+          fact.replacementHeuristicTokens = (fact.replacementHeuristicTokens ?? 0) + replacement.heuristicTokens
+        }
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error)
+        reconcileCommit()
+        const closedShrinkFailure = observed === undefined
+          && message.startsWith('summary is not smaller than the shadowed content (')
+          && emitted.some(event => event.type === 'compaction/end' && event.data.error !== undefined)
+        if (!primary && !exec.signal.aborted && closedShrinkFailure) {
+          fact.skippedSegments++
+          continue
+        }
+        fact.error = message
+        fact.status = fact.source === undefined ? 'failed' : 'committed_with_error'
+        // A durable summary without observable replacement cannot confirm the commit outcome.
+        if (observed?.replacementSeq === undefined && (result !== undefined || (observed !== undefined
+          && segment.seqs.some(seq => !agent.session.surface.nodes.includes(seq))))) fact.status = 'unconfirmed'
+        if (!exec.signal.aborted && fact.status !== 'unconfirmed'
+          && (error instanceof RegionSelectionError || closedShrinkFailure)) break
+        facts.stopReason = fact.error
+        for (const remaining of facts.regions) {
+          if (remaining.status === 'not_attempted') remaining.error = 'Execution stopped: ' + fact.error
+        }
+        facts.status = facts.regions.some(item => item.status === 'committed' || item.status === 'committed_with_error' || item.status === 'unconfirmed') ? 'partial' : 'all_failed'
+        // Unknown host/native faults remain tool errors, not ordinary region diagnostics.
+        if (!exec.signal.aborted) throw error
+        return renderBatchFacts(facts, config)
+      } finally {
+        dispose()
       }
-      facts.status = facts.regions.some(item => item.status === 'committed' || item.status === 'committed_with_error' || item.status === 'unconfirmed') ? 'partial' : 'all_failed'
-      // Unknown host/native faults remain tool errors, not ordinary region diagnostics.
-      if (!exec.signal.aborted) throw error
-      return renderBatchFacts(facts, config)
-    } finally {
-      dispose()
     }
   }
   facts.status = facts.regions.every(fact => fact.status === 'committed') ? 'batch_success'

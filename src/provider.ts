@@ -1,10 +1,10 @@
-/** Thin Basic provider: only model-authored calls replace the summarizer. */
+/** Thin Basic provider: ACP supplies prewritten summaries through the native transaction. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { BasicCompactionEngine, type BasicCompactionConfig } from '@deepseek-ai/dsh-compaction-basic'
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
 import type { ContentBlock, Message, ToolSchema, TokenUsage } from '@deepseek-ai/dsh-llm'
-import type { ExecutionIdentity, ResolvedRegion } from './types.ts'
+import type { ExecutionIdentity, ResolvedSegment } from './types.ts'
 
 /** Structural public vocabulary avoids importing Basic's unpublished source modules. */
 interface SummaryInput {
@@ -29,7 +29,7 @@ export class ActiveCompactionEngine extends BasicCompactionEngine {
 
   /** Submit one validated selection through the native current-turn transaction. */
   async compactPrewritten(
-    region: ResolvedRegion,
+    region: ResolvedSegment,
     agent: Agent,
     author: ExecutionIdentity,
     signal: AbortSignal,
