@@ -54,13 +54,13 @@ function* stringLeaves(value: unknown, path: readonly (string | number)[] = []):
   }
 }
 
-/** Prefer eligible text blocks; only zero text hits allow decoded assistant argument values. */
+/** Prefer joined eligible message text; only zero text hits allow decoded assistant argument values. */
 export function endpointMatches(surface: SurfaceCapture, endpoint: TextEndpoint): EndpointMatch[] {
   const matches: EndpointMatch[] = []
   surface.messages.forEach((message, index) => {
     if (message == null || !isEndpointCandidate(surface, index) || (endpoint.role !== undefined && message.role !== endpoint.role)) return
-    const block = message.content.find(block => block.type === 'text' && block.text.includes(endpoint.text))
-    if (block?.type === 'text') matches.push({ index, role: message.role, text: block.text })
+    const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+    if (text.includes(endpoint.text)) matches.push({ index, role: message.role, text })
   })
   if (matches.length > 0 || (endpoint.role !== undefined && endpoint.role !== 'assistant')) return matches
   surface.messages.forEach((message, index) => {
