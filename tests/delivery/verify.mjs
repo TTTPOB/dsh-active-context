@@ -11,13 +11,15 @@ const profileRequire = createRequire(join(profile, 'package.json'))
 const hostImport = name => import(pathToFileURL(hostRequire.resolve(name)).href)
 const boot = await hostImport('@deepseek-ai/dsh-app-boot')
 const { LlmAdapter, ToolCallId, createUserMessage } = await hostImport('@deepseek-ai/dsh-llm')
-const { Session, SessionId } = await hostImport('@deepseek-ai/dsh-session')
+const { SessionId, buildSessionHeader, checkSessionLog } = await hostImport('@deepseek-ai/dsh-session')
+const { Session } = await hostImport('@deepseek-ai/dsh-session-store')
+const { ArraySessionData } = await hostImport('@deepseek-ai/dsh-session-data')
 const rows = [
-  ['llm'], ['session'], ['session-projection'], ['system-prompt'], ['tools'], ['tool-executor-native'],
+  ['llm'], ['session-store'], ['session-data-persisted'], ['session-projection'], ['system-prompt'], ['tools'], ['tool-registry-native'],
   ['agent'], ['token-meter'], ['session-persistence-jsonl', { root: join(home, 'sessions') }],
   ['storage'], ['storage-json', { root: join(home, 'storages') }], ['storage-domain', { backend: 'json' }],
   ['workspace'], ['session-query-sqlite', { path: ':memory:', openAt: 'never' }],
-  ['agent-loop', { agents: [] }],
+  ['agent-loop'],
 ].map(([name, config]) => ({ id: name, name: '@deepseek-ai/dsh-' + name, ...(config ? { config } : {}) }))
 rows.push({ id: 'active-context', name: 'dsh-active-context', config: { basic: { auto: false }, acp: { pressureRoutes: [{ provider: 'artifact', model: 'scripted', nudgeAtTokens: 60000, resetBelowTokens: 50000 }, { provider: 'artifact-boundary', model: 'scripted', nudgeAtTokens: 1000, resetBelowTokens: 200 }] } } })
 const configPath = join(profile, 'cordis.yml')
@@ -36,6 +38,7 @@ try {
   const release = JSON.parse(await readFile(new URL('../../.github/release-dependencies.json', import.meta.url), 'utf8'))
   const accepted = {
     'dsh-active-context': JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')).version,
+    '@deepseek-ai/dsh-session-store': release.dependencies['@deepseek-ai/dsh-session-store'].version,
     '@deepseek-ai/dsh-session-query': release.dependencies['@deepseek-ai/dsh-session-query'].version,
     '@deepseek-ai/dsh-session-query-sqlite': release.dependencies['@deepseek-ai/dsh-session-query-sqlite'].version,
   }
@@ -73,7 +76,9 @@ try {
     for (const peer of Object.keys(manifest.peerDependencies)) {
       const actual = ctx.pluginPackages.packageOf(peer, pathToFileURL(entry).href)
       assert.ok(actual, `${name} resolves ${peer}`)
-      assert.equal(actual.version, release.dependencies[peer]?.version ?? manifest.peerDependencies[peer], 'exact peer version ' + peer)
+      const pin = release.dependencies[peer]
+      const pinned = peer === '@deepseek-ai/dsh-session-query' || pin?.source || process.env.DSH_FORK_DIR
+      assert.equal(actual.version, pinned && pin ? pin.version : manifest.peerDependencies[peer], 'exact peer version ' + peer)
       const expected = resolution.entries.find(item => item.name === peer && item.scope === 'installation')
       assert.ok(expected, 'Host/profile provides ' + peer)
       assert.equal(await realpath(actual.dir), await realpath(expected.packageDir ?? expected.dir), `shared identity ${name} -> ${peer}`)
@@ -86,7 +91,7 @@ try {
   const schema = (await hostImport('@deepseek-ai/schemastery')).default
   assert.deepEqual(schema.resolve({}, acp.Config, {})[0].acp.pressureRoutes, [])
   assert.throws(() => schema.resolve({ acp: { maxRegions: 1 } }, acp.Config, {}))
-  // Cordis 4.1.0 publishes FiberState as an erased const enum; ACTIVE is 2.
+  // Cordis publishes FiberState as an erased const enum; ACTIVE is 2.
   for (const row of ctx.loader.entries()) if (!row.disabled) assert.equal(row.fiber?.state, 2, 'active Loader row ' + row.options.name)
   let input
   let index = 0
@@ -182,7 +187,9 @@ try {
   assert.equal(agent.session.eventAt(record.log.tool_call_seq).type, 'tool/call')
   assert.equal(agent.session.eventAt(record.log.assistant_seq).type, 'assistant/message')
   for (const summary of summaries) assert.ok(!statusText.includes(summary))
-  const replay = Session.create(SessionId('acp-artifact-replay'), structuredClone(events))
+  const replayId = SessionId('acp-artifact-replay')
+  const log = checkSessionLog(replayId, buildSessionHeader(replayId), events, undefined, 'snapshot')
+  const replay = Session.fromData(new ArraySessionData(log, ctx.sessionData), { mode: 'restore' })
   assert.deepEqual(replay.deriveMessages(), agent.session.deriveMessages())
   assert.deepEqual(replay.surface.nodes, agent.session.surface.nodes)
   let boundaryIndex = 0

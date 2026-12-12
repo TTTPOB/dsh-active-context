@@ -23,11 +23,13 @@ class InProcessRuntime extends PtcRuntime {
   }
   async run(spec: PtcRunSpec): Promise<PtcRunResult> {
     const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor
+    const output: PtcRunResult['output'] = []
+    const log = (text: string) => output.push({ type: 'text', text })
     try {
-      const value = await new AsyncFunction('tools', spec.program)(spec.bindings[0]!.functions)
-      return { logs: [], value }
+      const value = await new AsyncFunction('tools', 'console', spec.program)(spec.bindings[0]!.functions, { log })
+      return spec.discardCompletion ? { output } : { output, value }
     } catch (error) {
-      return { logs: [], error: { kind: 'exception', message: String(error) } }
+      return { output, error: { kind: 'exception', message: String(error) } }
     }
   }
 }
@@ -209,7 +211,7 @@ for (const mode of ['native', 'ptc'] as const) for (const change of ['none', 'in
       [{ type: 'text', text: 'Retain middle constraint.' }],
       [{ type: 'text', text: 'Completed historical B.' }],
       mode === 'native' ? [currentText, call(mapId, 'context_boundaries', {}), call(ToolCallId('sibling'), 'ordinary', {})]
-        : [currentText, runCode(mapId, 'const map = await tools.context_boundaries({}); await tools.ordinary({}); return map;')],
+        : [currentText, runCode(mapId, 'const map = await tools.context_boundaries({}); await tools.ordinary({}); console.log(map);')],
       request => {
         expect(JSON.stringify(request.messages)).toContain(marker)
         const session = f.agent.session

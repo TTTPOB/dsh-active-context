@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import SqliteSessionQuery from '@deepseek-ai/dsh-session-query-sqlite'
-import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { detachedSession } from './session-fixture.ts'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { createLoopFixture, HISTORY, runTurn, seedHistory } from './loop-fixtures/agent-loop.ts'
 
@@ -48,7 +49,7 @@ describe('production Loop tool execution and Session replay', () => {
       expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
 
       // Serialized producer output, not a hand-built expected Surface, is the replay input.
-      const replay = Session.create(SessionId('acceptance-replay'), JSON.parse(JSON.stringify(events)) as SessionEvent[])
+      const replay = detachedSession(SessionId('acceptance-replay'), JSON.parse(JSON.stringify(events)) as SessionEvent[])
       expect(replay.surface.nodes).toEqual(agent.session.surface.nodes)
       expect(replay.deriveMessages()).toEqual(agent.session.deriveMessages())
       expect(replay.deriveMessages().at(-1)?.content).toEqual([
@@ -113,7 +114,7 @@ it('compresses across instructions after a runtime-context injection and replays
     expect(f.agent.session.surface.nodes).toContain(instructionNode.seq)
     expect(f.agent.session.surface.nodes).not.toContain(result?.seq)
     expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
-    const replay = Session.create(SessionId('native-acp-replay'), structuredClone(events))
+    const replay = detachedSession(SessionId('native-acp-replay'), structuredClone(events))
     expect(replay.surface.nodes).toEqual(f.agent.session.surface.nodes)
     expect(replay.deriveMessages()).toEqual(f.agent.session.deriveMessages())
   } finally { await f.ctx.fiber.dispose() }

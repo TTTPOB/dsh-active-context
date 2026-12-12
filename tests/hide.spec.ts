@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
-import { Session } from '@deepseek-ai/dsh-session'
+import { detachedSession } from './session-fixture.ts'
 import { call, facts, fixture, frame } from './guard-fixtures/fixture.ts'
 
 const contexts: Context[] = []
@@ -60,7 +60,7 @@ describe('successful compression tool-pair maintenance', () => {
     expect(session.surface.nodes).toEqual([replacement.seq])
     expect(f.state.hideCandidates.has(f.agent)).toBe(false)
     expect(f.ctx.tokenMeter.measure(session).surfaceTokens).toBe(before - originalTokens + f.ctx.tokenMeter.estimateMessage(replacement.data))
-    const replay = Session.create(session.id, events)
+    const replay = detachedSession(session.id, events)
     expect(replay.deriveMessages()).toEqual(session.deriveMessages())
     expect(f.ctx.tokenMeter.measure(replay).surfaceTokens).toBe(f.ctx.tokenMeter.measure(session).surfaceTokens)
     await f.hide.cleanupBeforeNative(frame(f.agent))
@@ -161,7 +161,7 @@ describe('successful compression tool-pair maintenance', () => {
     expect(session.snapshotEvents().at(-1)?.type).toBe('compaction/prune')
     expect(session.surface.nodes).toEqual([pair.assistant.seq, pair.resultEvent.seq])
     expect(f.ctx.tokenMeter.measure(session).surfaceTokens).toBe(before)
-    const replay = Session.create(session.id, session.snapshotEvents())
+    const replay = detachedSession(session.id, session.snapshotEvents())
     expect(replay.deriveMessages()).toEqual(session.deriveMessages())
     expect(f.ctx.tokenMeter.measure(replay).surfaceTokens).toBe(before)
     session.append('user/message', notice('next ordinary task expires the orphan claim'), { surfaceOp: 'append' })
@@ -227,7 +227,7 @@ it.each([false, true])('reports three pressure bands with pending reminder=%s', 
     expect(total < resetBelowTokens).toBe(band === 'low')
     expect(total >= nudgeAtTokens).toBe(band === 'high')
     expect(f.agent.session.snapshotEvents().some(event => event.type === 'user/message' && event.data.source.kind === 'acp-pressure')).toBe(false)
-    const replay = Session.create(f.agent.session.id, f.agent.session.snapshotEvents())
+    const replay = detachedSession(f.agent.session.id, f.agent.session.snapshotEvents())
     expect(replay.deriveMessages()).toEqual(f.agent.session.deriveMessages())
     await f.hide.cleanupBeforeNative(frame(f.agent))
     expect(f.agent.session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.source.kind === 'acp-maintenance')).toHaveLength(1)

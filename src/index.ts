@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import { Config, validateAcpConfig } from './config.ts'
 import { ActiveCompactionEngine } from './provider.ts'
 import { submitRegions } from './regions.ts'
+import { captureQuery } from './protection.ts'
 import { installGuard } from './guard.ts'
 import { installHide } from './hide.ts'
 import { installReminder } from './reminder.ts'
@@ -95,7 +96,7 @@ The first rewords "If" as "When". The second drops the \`**\` markers around "AD
 /** Mount the unique provider, real worker hooks, and one awaited outer wrapper. */
 export function apply(ctx: Context, config: PluginConfig = Config({})): void {
   validateAcpConfig(config.acp)
-  if (typeof ctx.sessionQuery.captureSession !== 'function') throw new Error('ACP requires SessionQuery.captureSession (capture-capable Session/Query fork required)')
+  captureQuery(ctx)
   if (ctx.get('compaction') !== undefined) throw new Error('ACP replaces the sole compaction provider; disable the original Basic provider first')
   const state: AcpState = {
     identities: new WeakMap(), facts: new WeakMap(), hideCandidates: new WeakMap(),

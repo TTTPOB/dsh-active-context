@@ -1,6 +1,6 @@
 # DSH rc.1 兼容与 API 清单
 
-ACP 使用官方 DSH `0.2.2-rc.1`；Session／Query 需要同基线 capture fork，通过 pnpm overrides 注入。Cordis 为 4.1.0，Schemastery 为 3.19.0；构建工具链为 pnpm 11.28.5、TypeScript ^6.0.3。以下清单覆盖生产代码直接使用的 DSH API；测试另消费 agent-loop-testkit、JSONL、SQLite、llm-replay、session-snapshot 和 Loader／Include。
+ACP 使用 DSH `0.3.0-rc.1`、Cordis `4.2.0` 和 Schemastery `3.20.0`。Session Store 在 `SessionData` 上构造会话；Query 必须支持同一切点的同步捕获。生产接口如下。
 
 ## 生产 API
 
@@ -23,7 +23,7 @@ ACP 使用官方 DSH `0.2.2-rc.1`；Session／Query 需要同基线 capture fork
 - 上游 required runtime context 在关闭可选动态 context 时仍被组装。`runtime-context` snapshot 不是 `form:instructions`；若旧 snapshot 被压缩，上游 `RuntimeContextProjection` 根据 replacement 来源使 retained snapshot 失效，在下一请求重新提交当前 operational context。ACP 不抑制或重写 systemPrompt 组装。对应回归验证 required context 在替换后重新出现。
 - system prompt 可能以 in-history replacement 更新；ACP 保护所有存活 system／developer 与 `form:instructions` 节点，而不是只保护 seq 0。
 - `dsh-invariants` 运行时已删除，源码、交付依赖与锁定基线均不再引用它。
-- 0.2.2 将执行拆到 `dsh-tool-executor-native`／`dsh-tool-executor-ptc` 插件；`tools.mode` 已删除。两个 executor 都使用标准工具 pipeline，root run_code 仍触发 guard、`tools/execute`、`tools/post-execute`、`tools/result`，token／parent／rootCallId 关联不变。PTC 指定的程序必须是 TypeScript function-body 格式，完整 code 恰为 `return await tools.context_compress(<JSON literal>);`（允许首尾空白）。Python／REPL 语法不在本插件的 PTC 支持范围内。
+- PTC 子调用以 `parent.token` 关联根执行。只有同一 Agent 和根调用的直属子调用可以提交。普通程序用 `console.log` 输出结果；规范 ACP 程序由 ACP 在根调用结算时投影结果，不依赖运行时保留返回值。
 
 ## PTC 最终结算
 
@@ -35,6 +35,6 @@ ACP 使用官方 DSH `0.2.2-rc.1`；Session／Query 需要同基线 capture fork
 
 ## 未发布 fork 的开发安装
 
-Session／Query peers 与 devDependencies 使用官方精确版本 `0.2.2-rc.1`，不把 fork 后缀写进 peer 范围。匹配的 `0.2.2-rc.1-fork1` 资产未发布时不填写 URL；旧 fork 覆盖已删除，完整构建与验收标记为“待 fork 包”。开发时可用未提交的本地 pnpm overrides 指向实际 tarball，并由 pnpm 生成锁文件；不得把本机路径提交。发布前填写 `.github/release-dependencies.json` 的真实来源。隔离成品验证需要显式传入 ACP、Session、Query、SQLite 四个实际资产，见[交付指南](delivery.md)。
+开发依赖固定为官方精确版本。完整验收在隔离目录用 pnpm overrides 安装真实 fork tarball，禁止提交本机路径。发布前须核实并填写 `.github/release-dependencies.json` 的资产来源，见[交付指南](delivery.md)。
 
-`pnpm test:executors` 直接针对 npm 的 0.2.2 executor 验证原生准入、最终错误、PTC 根结果和策略覆盖，不依赖 capture。完整源码验收继续用 `DSH_SOURCE_ROOT=/absolute/path/to/capture-capable-fork pnpm check`，仅运行本插件选中的测试。`BasicCompactionEngine.summarize` 与压缩事务接口未变；主动摘要之外继续调用 `super.summarize`，模型切换检查由上游 Basic 注册。
+`pnpm test:executors` 使用已安装的包，含需要捕获能力的用例；`DSH_SOURCE_ROOT=/absolute/path/to/capture-capable-fork pnpm check` 验证源码。两个入口均只运行本插件相关测试。

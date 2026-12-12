@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, type SessionEvent, type SessionSeq } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionEvent, type SessionSeq } from '@deepseek-ai/dsh-session'
+import { detachedSession } from './session-fixture.ts'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import SqliteSessionQuery from '@deepseek-ai/dsh-session-query-sqlite'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
@@ -174,7 +175,7 @@ it('commits two nonadjacent native regions, hides only their finalized successfu
     expect(author).toBeDefined()
     expect(agent.session.surface.nodes).not.toContain(author!.seq)
     expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
-    const replay = Session.create(SessionId('active-context-replay'), JSON.parse(JSON.stringify(events)) as SessionEvent[])
+    const replay = detachedSession(SessionId('active-context-replay'), JSON.parse(JSON.stringify(events)) as SessionEvent[])
     expect(replay.surface.nodes).toEqual(agent.session.surface.nodes)
     expect(replay.deriveMessages()).toEqual(agent.session.deriveMessages())
     expect(ctx.tokenMeter.measure(replay).nodes).toEqual(ctx.tokenMeter.measure(agent.session).nodes)

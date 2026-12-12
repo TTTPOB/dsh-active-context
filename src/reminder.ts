@@ -4,7 +4,7 @@ import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
-import { protectedNodes, sampleSurface, type SurfaceCapture } from './protection.ts'
+import { captureQuery, protectedNodes, sampleSurface, type SurfaceCapture } from './protection.ts'
 import { renderSurfaceMap } from './boundaries.ts'
 import type { AcpConfig, PreStepFrame, ReminderBasicConfig, ReminderHooks } from './types.ts'
 
@@ -145,7 +145,7 @@ export function installReminder(ctx: Context, config: AcpConfig, basic: Reminder
         episodes.set(session, episode)
       } else episode = episodeFor(session)
       if (episode.reminded || measurement.totalTokens < nudgeAtTokens) return decision
-      const message = await ctx.sessionQuery.captureSession(frame.agent.id, (reader, observation) =>
+      const message = await captureQuery(ctx).captureSession(frame.agent.id, (reader, observation) =>
         notice(ctx, config, nativeAt, sampleSurface(frame.agent, reader, observation), frame), { projectionMode: 'none' })
       episode.candidate = message.id
       return { ...decision, messages: [...decision.messages, message] }

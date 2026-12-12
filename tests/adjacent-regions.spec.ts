@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { detachedSession } from './session-fixture.ts'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import SqliteSessionQuery from '@deepseek-ai/dsh-session-query-sqlite'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -83,7 +84,7 @@ it.each(['complete', 'closure'] as const)('commits %s adjacent native regions se
     for (const summary of summaries) expect(body).not.toContain(summary)
     expect(f.agent.session.surface.nodes).not.toContain(result.seq)
     assertCompleteToolPairs(f.agent.session.deriveMessages())
-    const replay = Session.create(SessionId('adjacent-replay'), JSON.parse(JSON.stringify(events)) as SessionEvent[])
+    const replay = detachedSession(SessionId('adjacent-replay'), JSON.parse(JSON.stringify(events)) as SessionEvent[])
     expect(replay.surface.nodes).toEqual(f.agent.session.surface.nodes)
     expect(replay.deriveMessages()).toEqual(f.agent.session.deriveMessages())
     expect(f.adapter.requests).toHaveLength(4)

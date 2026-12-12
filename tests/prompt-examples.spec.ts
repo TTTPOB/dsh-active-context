@@ -58,7 +58,7 @@ async function exampleFixture(messages: readonly ExampleMessage[], submission?: 
     const callId = ToolCallId('prompt-example-call')
     const author = session.append('assistant/message', { turn: 2, step: 1, stream: [], message: createMessage({ role: 'assistant', content: [{ type: 'tool-call', id: callId, name: 'context_compress', arguments: JSON.stringify(submission ?? {}) }], source: { kind: 'model', provider: 'acceptance', model: 'scripted' } }) }, { surfaceOp: 'append' })
     const identity: ExecutionIdentity = { sessionId: agent.id, turn: 2, step: 1, assistantSeq: author.seq, callId, provider: 'acceptance', model: 'scripted' }
-    const schema = ctx.tools.schemas().find(tool => tool.name === 'context_compress')?.parameters
+    const schema = ctx.tools.get('context_compress')?.parameters
     assertSupportedJsonSchema(schema)
     return { ...fixture, seqs, identity, schema, config: Config({}).acp }
   } catch (error) {

@@ -35,9 +35,12 @@ try {
     searchEvents() { throw new Error('Artifact capture must not issue a search') }
   }
   ctx = new cordis.Context()
-  await ctx.plugin(session.default)
+  const { createLiveSession, MemorySessionDataService } = await import('@deepseek-ai/dsh-agent-loop-testkit')
+  await ctx.plugin((await import('@deepseek-ai/dsh-session-store')).default)
+  await ctx.plugin(MemorySessionDataService)
+  await ctx.plugin((await import('@deepseek-ai/dsh-session-projection')).default)
   await ctx.plugin(ExactReadBackend)
-  const live = ctx.sessions.create(session.SessionId('artifact-live'))
+  const live = await createLiveSession(ctx, { id: session.SessionId('artifact-live') })
   const captured = await ctx.sessionQuery.captureSession(live.id, (reader, observation) => {
     assert.equal(reader, live)
     return { id: reader.id, nodes: [...reader.surface.nodes], cut: observation.cursor }

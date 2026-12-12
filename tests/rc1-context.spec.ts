@@ -1,8 +1,10 @@
 import { expect, it } from 'vitest'
-import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import SqliteSessionQuery from '@deepseek-ai/dsh-session-query-sqlite'
+import { captureQuery, sampleSurface } from '../src/protection.ts'
+import { detachedSession } from './session-fixture.ts'
 import { providerFixture } from './provider-fixture.ts'
 import { createLoopFixture, runTurn, seedHistory } from './loop-fixtures/agent-loop.ts'
 import { loadActiveContext } from './loop-fixtures/loader.ts'
@@ -12,6 +14,17 @@ declare module '@deepseek-ai/dsh-session' {
     'plugin:acp-test/state': { text: string }
   }
 }
+
+it('refuses a detached reader with the same id and diagnoses a missing capture method', async () => {
+  const f = await providerFixture()
+  try {
+    const detached = detachedSession(f.session.id, f.session.snapshotEvents())
+    using observation = await f.ctx.sessionQuery.observeSession(f.session.id, { projectionMode: 'none' })
+    expect(() => sampleSurface(f.agent, detached, observation)).toThrow(/calling live Session/)
+    Object.defineProperty(f.ctx.sessionQuery, 'captureSession', { value: undefined })
+    expect(() => captureQuery(f.ctx)).toThrow(/requires SessionQuery.captureSession/)
+  } finally { await f.dispose() }
+})
 
 it('keeps plugin records in the capture log without turning their payload into selectable text', async () => {
   const f = await providerFixture()

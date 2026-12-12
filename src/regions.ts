@@ -6,7 +6,7 @@ import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { CompactionId } from '@deepseek-ai/dsh-compaction'
 import type {} from '@deepseek-ai/dsh-token-meter'
-import { assertCompleteToolPairs, balancedCuts, expandToolPairs, isPassthroughInstruction, RegionSelectionError, protectedNodes, sampleSurface, selectionSegments, type ProtectionReason, type SurfaceCapture } from './protection.ts'
+import { assertCompleteToolPairs, balancedCuts, expandToolPairs, isPassthroughInstruction, RegionSelectionError, captureQuery, protectedNodes, sampleSurface, selectionSegments, type ProtectionReason, type SurfaceCapture } from './protection.ts'
 import { literalClue, safeSplitRanges } from './boundaries.ts'
 import { endpointClues, endpointMatches } from './endpoints.ts'
 import type { ActiveCompactionEngine } from './provider.ts'
@@ -97,7 +97,7 @@ export async function preflightRegions(
   ctx: Context, agent: Agent, identity: ExecutionIdentity, input: CompressInput, config: AcpConfig,
 ): Promise<{ regions: ResolvedRegion[]; facts: RegionFact[] }> {
   validateInput(ctx, input, config)
-  return ctx.sessionQuery.captureSession(agent.id, (reader, observation) => {
+  return captureQuery(ctx).captureSession(agent.id, (reader, observation) => {
     const surface = sampleSurface(agent, reader, observation)
     const protection = protectedNodes(surface, identity, config)
     const expand = expandToolPairs(surface.messages)
@@ -185,7 +185,7 @@ export async function preflightRegions(
 
 /** Re-resolve each original node list after earlier native replacements. */
 async function revalidate(ctx: Context, agent: Agent, identity: ExecutionIdentity, region: ResolvedRegion, segment: ResolvedSegment, config: AcpConfig): Promise<void> {
-  await ctx.sessionQuery.captureSession(agent.id, (reader, observation) => {
+  await captureQuery(ctx).captureSession(agent.id, (reader, observation) => {
     const surface = sampleSurface(agent, reader, observation)
     const start = surface.seqs.indexOf(segment.start)
     const end = surface.seqs.indexOf(segment.end)

@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           version=$(node -p 'require("./package.json").version')
-          session_url=$(node -p 'require("./.github/release-dependencies.json").dependencies["@deepseek-ai/dsh-session"].source')
+          session_url=$(node -p 'require("./.github/release-dependencies.json").dependencies["@deepseek-ai/dsh-session-store"].source')
           query_url=$(node -p 'require("./.github/release-dependencies.json").dependencies["@deepseek-ai/dsh-session-query"].source')
           sqlite_url=$(node -p 'require("./.github/release-dependencies.json").dependencies["@deepseek-ai/dsh-session-query-sqlite"].source')
-          node tests/delivery/run.mjs --acp "dist/release/dsh-active-context-$version.tgz" --session "$session_url" --query "$query_url" --sqlite "$sqlite_url"
+          node tests/delivery/run.mjs --acp "dist/release/dsh-active-context-$version.tgz" --store "$session_url" --query "$query_url" --sqlite "$sqlite_url"

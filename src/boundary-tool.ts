@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createToolResultMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { renderSurfaceMap } from './boundaries.ts'
-import { protectedNodes, sampleSurface } from './protection.ts'
+import { captureQuery, protectedNodes, sampleSurface } from './protection.ts'
 import type { AcpConfig } from './types.ts'
 
 /** Register the optional read-only Surface map for the calling Session. */
@@ -15,7 +15,7 @@ export function installBoundaryTool(ctx: Context, config: AcpConfig): void {
     async execute(_args, exec) {
       const agent = exec.agent
       if (agent === undefined) throw new HarnessError('ACP: an active Session is required for a boundary map.', 'ACP_BOUNDARIES_NO_STEP')
-      return ctx.sessionQuery.captureSession(agent.id, (reader, observation) => {
+      return captureQuery(ctx).captureSession(agent.id, (reader, observation) => {
         exec.signal.throwIfAborted()
         const surface = sampleSurface(agent, reader, observation)
         const boundary = surface.log.findLast(event => event.type === 'step/start' || event.type === 'step/end')

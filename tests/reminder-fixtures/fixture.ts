@@ -36,7 +36,7 @@ export class ReminderAdapter extends LlmAdapter {
   }
 
   override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    const summary = JSON.stringify(options.messages.at(-1)).includes('acting as a compaction engine')
+    const summary = options.purpose === 'compaction'
     ;(summary ? this.summaryRequests : this.requests).push(structuredClone(options))
     if (!summary && this.failNext) {
       this.failNext = false

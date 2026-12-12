@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { createMessage, createSystemMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import { detachedSession } from './session-fixture.ts'
 import { AcpConfigSchema } from '../src/config.ts'
 import { assertCompleteToolPairs, protectedNodes, type SurfaceCapture } from '../src/protection.ts'
 import { preflightRegions } from '../src/regions.ts'
@@ -14,7 +15,7 @@ declare module '@deepseek-ai/dsh-llm' {
 
 describe('active context protection', () => {
   it('protects live system/developer/instructions, the current Step, and latest task but allows earlier completed steps', () => {
-    const session = Session.create(SessionId('protection-fixture'))
+    const session = detachedSession(SessionId('protection-fixture'))
     session.append('turn/start', { turn: 1 })
     const system = session.append('system/message', { turn: 1, step: 1, message: createSystemMessage('system') }, { surfaceOp: 'append' }).seq
     const developer = session.append('developer/message', { turn: 1, step: 1, message: createMessage({ role: 'developer', source: { kind: 'user' }, content: [{ type: 'text', text: 'developer' }] }) }, { surfaceOp: 'append' }).seq

@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { detachedSession } from './session-fixture.ts'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import SqliteSessionQuery from '@deepseek-ai/dsh-session-query-sqlite'
 import type { CompressInput } from '../src/types.ts'
@@ -104,7 +105,7 @@ it.each(['partial-no-shrink', 'cancel-after-commit', 'post-policy-error'] as con
         expect(facts.execution_order).toEqual([1, 0])
         expect(adapter.requests).toHaveLength(5)
       }
-      const replay = Session.create(SessionId('failure-replay'), JSON.parse(JSON.stringify(events)) as SessionEvent[])
+      const replay = detachedSession(SessionId('failure-replay'), JSON.parse(JSON.stringify(events)) as SessionEvent[])
       expect(replay.surface.nodes).toEqual(agent.session.surface.nodes)
       expect(replay.deriveMessages()).toEqual(agent.session.deriveMessages())
       expect(ctx.tokenMeter.measure(replay).nodes).toEqual(ctx.tokenMeter.measure(agent.session).nodes)

@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import { createMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { detachedSession } from './session-fixture.ts'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import SqliteSessionQuery from '@deepseek-ai/dsh-session-query-sqlite'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -15,7 +16,7 @@ import { loadActiveContext } from './loop-fixtures/loader.ts'
 
 const call = (name: string, args: unknown): ContentBlock => ({ type: 'tool-call', name, id: ToolCallId(name), arguments: JSON.stringify(args) })
 function surface(nodes: ContentBlock[][]): SurfaceCapture {
-  const session = Session.create(SessionId('argument-endpoints'))
+  const session = detachedSession(SessionId('argument-endpoints'))
   for (const content of nodes) session.append('assistant/message', { turn: 1, step: 1, stream: [], message: createMessage({ role: 'assistant', content, source: { kind: 'model', provider: 'test', model: 'test' } }) }, { surfaceOp: 'append' })
   const log = session.snapshotEvents()
   const seqs = [...session.surface.nodes]
@@ -149,7 +150,7 @@ it('real Loop selects an argument-only historical assistant and completes its to
     await runTurn(f.agent, 'Historical task')
     await runTurn(f.agent, 'Compress historical pair')
     expect(f.adapter.requests).toHaveLength(4)
-    const tool = f.ctx.tools.schemas().find(tool => tool.name === 'context_compress')!
+    const tool = f.ctx.tools.get('context_compress')!
     for (const guidance of [ACP_INSTRUCTIONS, tool.description, JSON.stringify(tool.parameters)]) {
       expect(guidance).toContain('including earlier failed/partial calls')
       expect(guidance).toContain('run_code code that calls context_compress')

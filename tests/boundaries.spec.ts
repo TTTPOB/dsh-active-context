@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { createMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { type Session, SessionId } from '@deepseek-ai/dsh-session'
+import { detachedSession } from './session-fixture.ts'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import SqliteSessionQuery from '@deepseek-ai/dsh-session-query-sqlite'
 import { createAgentMessage } from 'acp-harness/packages/subagent/subagent/src/continuation-messages.ts'
@@ -140,7 +141,7 @@ it('real Loop submits tool-role split suggestions unchanged after their own retu
 })
 
 it('uses body-first relay clues and lists only hard protection classes', () => {
-  const session = Session.create(SessionId('literal-clues'))
+  const session = detachedSession(SessionId('literal-clues'))
   session.append('turn/start', { turn: 1 })
   const append = (text: string | null, instructions = false) => session.append('user/message', createUserMessage({
     content: text === null ? [] : [{ type: 'text', text }], source: instructions ? { kind: 'user', form: 'instructions' } : { kind: 'user', form: 'notice', summary: 'Historical context' },
@@ -173,7 +174,7 @@ it('uses body-first relay clues and lists only hard protection classes', () => {
 })
 
 it('excludes only ACP displays by source and exact call attribution, not ordinary notices or reused call IDs', () => {
-  const session = Session.create(SessionId('endpoint-display-filter'))
+  const session = detachedSession(SessionId('endpoint-display-filter'))
   const literal = 'Real user task body: exact preserved endpoint.'
   session.append('user/message', createUserMessage({ content: [{ type: 'text', text: literal }], source: { kind: 'user' } }), { surfaceOp: 'append' })
   for (const kind of ['acp-pressure', 'acp-maintenance'] as const) session.append('user/message', createUserMessage({
@@ -221,7 +222,7 @@ it('keeps excluded ACP display nodes inside a selected range and in protection c
 })
 
 it('does not suggest fragments of a tool span that encloses protection, lacks a pair, or leaves the original range', () => {
-  const session = Session.create(SessionId('split-spans'))
+  const session = detachedSession(SessionId('split-spans'))
   session.append('turn/start', { turn: 1 })
   session.append('step/start', { turn: 1, step: 1 })
   const id = ToolCallId('enclosing-pair')

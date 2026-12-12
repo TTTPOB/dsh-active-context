@@ -14,9 +14,9 @@ class InlineRuntime extends PtcRuntime {
   async run(spec: PtcRunSpec): Promise<PtcRunResult> {
     const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor
     try {
-      return { logs: [], value: await new AsyncFunction('tools', spec.program)(spec.bindings[0]!.functions) }
+      return { output: [], value: await new AsyncFunction('tools', spec.program)(spec.bindings[0]!.functions) }
     } catch (error) {
-      return { logs: [], error: { kind: 'exception', message: String(error) } }
+      return { output: [], error: { kind: 'exception', message: String(error) } }
     }
   }
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { detachedSession } from './session-fixture.ts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { configFor, largeTask, notices, reminderFixture, replaceHistory } from './reminder-fixtures/fixture.ts'
 
@@ -44,7 +45,7 @@ describe('pressure episode through production Loop, Session and token meter', ()
       await fixture.run(largeTask)
       await fixture.run('High pressure again.')
       expect(notices(agent.session)).toHaveLength(2)
-      const replay = Session.create(SessionId('reminder-replay'), JSON.parse(JSON.stringify(agent.session.snapshotEvents())) as SessionEvent[])
+      const replay = detachedSession(SessionId('reminder-replay'), JSON.parse(JSON.stringify(agent.session.snapshotEvents())) as SessionEvent[])
       expect(replay.deriveMessages()).toEqual(agent.session.deriveMessages())
       expect(ctx.tokenMeter.measure(replay).totalTokens).toBe(ctx.tokenMeter.measure(agent.session).totalTokens)
     } finally { await ctx.fiber.dispose() }

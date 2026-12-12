@@ -2,7 +2,9 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { Session, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { SessionLogOffset } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session } from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SqliteSessionQuery from '@deepseek-ai/dsh-session-query-sqlite'
@@ -49,11 +51,12 @@ it('captures a real Loop live Session and its persisted cold copy without activa
     }, { projectionMode: 'none' })
 
     await cold.plugin(SessionStore)
+    await cold.plugin(PersistedSessionDataService)
     await cold.plugin(SessionProjectionRegistry)
     await cold.plugin(TokenMeter)
     await cold.plugin(JsonlSessionPersistence, { root, compression: 'none' })
     await cold.plugin(SqliteSessionQuery, { path: ':memory:', openAt: 'never' })
-    const writer = await cold.sessionPersistence.create(session.header)
+    const writer = await cold.sessionPersistence.create(session.header, { inheritedEventCount: session.inheritedEventCount })
     try {
       await writer.append(session.snapshotEvents())
     } finally {

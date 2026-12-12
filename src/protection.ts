@@ -3,7 +3,8 @@ import type { Message, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent, SessionSeq } from '@deepseek-ai/dsh-session'
 import { toolPairingBalancedBefore, toolPairingBalancedAfter } from '@deepseek-ai/dsh-compaction'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { SessionCaptureReader, SessionObservation } from '@deepseek-ai/dsh-session-query'
+import type { Context } from '@deepseek-ai/cordis'
+import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import type { AcpConfig } from './types.ts'
 
 /** Immutable values sampled together by Query capture. */
@@ -14,16 +15,34 @@ export interface SurfaceCapture {
   readonly log: readonly SessionEvent[]
 }
 
+/** The official SessionQuery peer does not include the synchronous capture extension. */
+interface CaptureQuery {
+  captureSession<T>(
+    id: Session['id'],
+    consume: (reader: Pick<Session, 'id'>, observation: SessionObservation) => T & (T extends PromiseLike<unknown> ? never : unknown),
+    options: { projectionMode: 'none' },
+  ): Promise<T>
+}
+
+export function captureQuery(ctx: Context): CaptureQuery {
+  const query = ctx.sessionQuery
+  if (!('captureSession' in query) || typeof query.captureSession !== 'function') {
+    throw new Error('ACP requires SessionQuery.captureSession (capture-capable Session/Query fork required)')
+  }
+  return query as CaptureQuery
+}
+
 /** Detach one actual live Surface while the Query capture reader is borrowed. */
-export function sampleSurface(agent: Agent, reader: SessionCaptureReader, observation: SessionObservation): SurfaceCapture {
-  if (reader !== agent.session) throw new Error('ACP: Query did not select the calling live Session')
-  const seqs = [...reader.surface.nodes]
+export function sampleSurface(agent: Agent, reader: Pick<Session, 'id'>, observation: SessionObservation): SurfaceCapture {
+  const session = agent.session
+  if (reader !== session) throw new Error('ACP: Query did not select the calling live Session')
+  const seqs = [...session.surface.nodes]
   const events = seqs.map(seq => {
     const event = observation.events[seq]
     if (event === undefined) throw new Error(`ACP: Surface node ${seq} is outside the observed Log`)
     return event
   })
-  return { seqs, events, messages: events.map(event => structuredClone(reader.deriveEventMessage(event))), log: [...observation.events] }
+  return { seqs, events, messages: events.map(event => structuredClone(session.deriveEventMessage(event))), log: [...observation.events] }
 }
 
 function isTaskInput(message: Message, config: AcpConfig): boolean {

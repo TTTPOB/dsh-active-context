@@ -57,7 +57,7 @@ jobs:
           set -euo pipefail
           test "$RELEASE_TAG" = "v$(node -p 'JSON.parse(require("fs").readFileSync("package.json")).version')"
           test -f pnpm-lock.yaml || { echo "Publish and pin fork assets, then generate the release lockfile first." >&2; exit 1; }
-          SESSION_URL="${SESSION_URL:-$(node -p 'require("./.github/release-dependencies.json").dependencies["@deepseek-ai/dsh-session"].source')}"
+          SESSION_URL="${SESSION_URL:-$(node -p 'require("./.github/release-dependencies.json").dependencies["@deepseek-ai/dsh-session-store"].source')}"
           QUERY_URL="${QUERY_URL:-$(node -p 'require("./.github/release-dependencies.json").dependencies["@deepseek-ai/dsh-session-query"].source')}"
           SQLITE_URL="${SQLITE_URL:-$(node -p 'require("./.github/release-dependencies.json").dependencies["@deepseek-ai/dsh-session-query-sqlite"].source')}"
           test -n "$SESSION_URL" && test -n "$QUERY_URL" && test -n "$SQLITE_URL"
@@ -69,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           version=$(node -p 'JSON.parse(require("fs").readFileSync("package.json")).version')
-          node tests/delivery/run.mjs --acp "dist/release/dsh-active-context-$version.tgz" --session "$SESSION_URL" --query "$QUERY_URL" --sqlite "$SQLITE_URL"
+          node tests/delivery/run.mjs --acp "dist/release/dsh-active-context-$version.tgz" --store "$SESSION_URL" --query "$QUERY_URL" --sqlite "$SQLITE_URL"
           (cd dist/release && sha256sum dsh-active-context-*.tgz > SHA256SUMS)
       - name: Publish immutable assets
         env:

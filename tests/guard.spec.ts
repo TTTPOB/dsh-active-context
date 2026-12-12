@@ -20,7 +20,7 @@ class AdmissionRuntime extends PtcRuntime {
   resolve(request: PtcRunRequest): PtcRunSpec {
     return { ...request, cwd: request.cwd ?? process.cwd(), timeoutMs: 15_000 }
   }
-  async run() { return { logs: [], value: 'runtime reached' } }
+  async run() { return { output: [], value: 'runtime reached' } }
 }
 
 describe('independent compression admission', () => {
@@ -95,8 +95,8 @@ describe('independent compression admission', () => {
       name: 'outer', description: 'nested transport fixture', parameters: {},
       output: { schema: { type: 'boolean' }, render: () => [{ type: 'text', text: 'transport completed' }] },
       async execute(_args, exec) {
-        const pipeline = new ToolExecutionPipeline(f.ctx)
-        const prepared = await pipeline.prepare({ callId: exec.callId, rootCallId: exec.rootCallId, parent: exec.token, name: 'context_compress', arguments: {}, agent: f.agent, signal: exec.signal })
+        const pipeline = new ToolExecutionPipeline(f.ctx, f.ctx.tools)
+        const prepared = await pipeline.prepare({ callId: exec.callId, rootCallId: exec.rootCallId, parent: { token: exec.token, host: exec.host }, name: 'context_compress', arguments: {}, agent: f.agent, signal: exec.signal })
         const result = await pipeline.complete(prepared.exec, prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared)
         nestedError = result.isError
         return true

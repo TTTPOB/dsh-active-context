@@ -95,7 +95,7 @@ export function installPtc(
   }, { prepend: true })
   ctx.on('tools/result', (exec, result) => {
     if (exec.parent !== undefined) {
-      const root = roots.get(exec.parent)
+      const root = roots.get(exec.parent.token)
       if (root?.child === exec) root.facts = state.facts.get(exec)
       return
     }
@@ -120,7 +120,7 @@ export function installPtc(
   ctx.effect(() => () => roots.clear())
   return exec => {
     if (exec.parent === undefined) return undefined
-    const root = roots.get(exec.parent)
+    const root = roots.get(exec.parent.token)
     if (root === undefined || root.child !== undefined || root.exec.agent !== exec.agent
       || root.exec.rootCallId !== exec.rootCallId || !isDeepStrictEqual(root.input, exec.arguments)) return undefined
     root.child = exec
