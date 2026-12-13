@@ -4,7 +4,7 @@
 
 ## 本地构建与打包
 
-使用 Node.js 24.22.3 和 pnpm 11.28.5。官方 RC1 依赖用于编译；行为验收使用与 Host 一致的本地 tarball。不要将临时覆盖或本机路径写入已提交的锁文件。
+使用 Node.js 24.22.3 和 pnpm 11.28.5。编译与隔离验收均使用工作区和发布清单固定的 RC1 fork。不要将本机路径写入锁文件。
 
 ```sh
 export NODE_OPTIONS=--max-old-space-size=4096
@@ -16,15 +16,14 @@ pnpm pack --pack-destination dist/release
 
 ## 隔离安装验证
 
-将 `DSH_FORK_DIR` 指向包含同一批次 Host 包的实际目录。以下脚本从中选择构建依赖，并显式传入需要核验的资产：
+在仓库根目录读取发布清单里的正式制品地址：
 
 ```sh
-export DSH_FORK_DIR=/absolute/path/to/deepseek-harness/dist/daily-driver
+unset DSH_FORK_DIR
+asset() { node -p "require('./.github/release-dependencies.json').dependencies['@deepseek-ai/dsh-session-$1'].source"; }
 node tests/delivery/run.mjs \
   --acp "$PWD/dist/release/dsh-active-context-0.8.2.tgz" \
-  --store "$DSH_FORK_DIR/deepseek-ai-dsh-session-store-0.3.0-rc.1-fork1.tgz" \
-  --query "$DSH_FORK_DIR/deepseek-ai-dsh-session-query-0.3.0-rc.1-fork1.tgz" \
-  --sqlite "$DSH_FORK_DIR/deepseek-ai-dsh-session-query-sqlite-0.3.0-rc.1-fork1.tgz"
+  --store "$(asset store)" --query "$(asset query)" --sqlite "$(asset query-sqlite)"
 ```
 
 入口在 ignored `.scratch/text-anchors/delivery/` 下安装独立 DSH 依赖根与只含 ACP 的 profile，关闭 profile 自动安装 peers。测试使用生产 `createRuntimeResolution`／`PluginPackages` 与进程内 Loader，核对服务 peer 身份、包版本、built entry、schema、相邻区间压缩、来源范围、清理、提醒、最终回答、replay 和卸载。源码 PTC 回归另验证规范程序、部分失败、取消、策略覆盖与成功 root pair 清理。
@@ -33,6 +32,4 @@ node tests/delivery/run.mjs \
 
 ## 发布前提
 
-等 Host fork 发布后，核实 `.github/release-dependencies.json` 中每个包的版本与真实下载地址，再配置 workspace overrides 并用 pnpm 更新锁文件。不能用官方 Query 代替捕获验收。
-
-本地构建、资产发布、正式配置安装和 Host 激活各自验证。新 URL 只在资产发布并核实后填写；不可复用或覆盖旧版本产物。此次升级不执行发布或激活。
+更新 Host 时，核对 `.github/release-dependencies.json` 与 workspace overrides 的版本、下载地址并用 pnpm 更新锁文件。不能用官方 Query 代替捕获验收。主线 CI 通过后才从对应提交推送版本标签，由 GitHub Actions 发布。发布不激活 Host。

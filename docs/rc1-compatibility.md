@@ -33,8 +33,8 @@ ACP 使用 DSH `0.3.0-rc.1`、Cordis `4.2.0` 和 Schemastery `3.20.0`。Session 
 
 仅当全部 region 成功且 root 最终成功时，PTC root pair 才可在下一 Step 替换为短状态；partial、失败、取消和宿主覆盖不隐藏。状态保留输入范围、来源 Log seq 和错误，不重复 summary；记录放不下时保留原 pair。原始程序参数与结果始终可从 Log 回读。
 
-## 未发布 fork 的开发安装
+## RC1 fork 安装
 
-开发依赖固定为官方精确版本。完整验收在隔离目录用 pnpm overrides 安装真实 fork tarball，禁止提交本机路径。发布前须核实并填写 `.github/release-dependencies.json` 的资产来源，见[交付指南](delivery.md)。
+开发依赖声明使用官方基线，pnpm overrides 固定到已核验的正式 fork。隔离验收从 `.github/release-dependencies.json` 读取资产地址，见[交付指南](delivery.md)。
 
 `pnpm test:executors` 使用已安装的包，含需要捕获能力的用例；`DSH_SOURCE_ROOT=/absolute/path/to/capture-capable-fork pnpm check` 验证源码。两个入口均只运行本插件相关测试。

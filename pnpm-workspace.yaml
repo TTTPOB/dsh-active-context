@@ -1,4 +1,15 @@
 verifyDepsBeforeRun: false
+blockExoticSubdeps: false
+overrides:
+  "@deepseek-ai/dsh-session-store": "https://github.com/TTTPOB/deepseek-harness/releases/download/daily-driver-v0.3.0-rc.1-fork1/deepseek-ai-dsh-session-store-0.3.0-rc.1-fork1.tgz"
+  "@deepseek-ai/dsh-session-query": "https://github.com/TTTPOB/deepseek-harness/releases/download/daily-driver-v0.3.0-rc.1-fork1/deepseek-ai-dsh-session-query-0.3.0-rc.1-fork1.tgz"
+  "@deepseek-ai/dsh-session-query-sqlite": "https://github.com/TTTPOB/deepseek-harness/releases/download/daily-driver-v0.3.0-rc.1-fork1/deepseek-ai-dsh-session-query-sqlite-0.3.0-rc.1-fork1.tgz"
+  "@deepseek-ai/dsh-session-persistence-jsonl": "https://github.com/TTTPOB/deepseek-harness/releases/download/daily-driver-v0.3.0-rc.1-fork1/deepseek-ai-dsh-session-persistence-jsonl-0.3.0-rc.1-fork1.tgz"
+  "@deepseek-ai/dsh-session-persistence": "https://github.com/TTTPOB/deepseek-harness/releases/download/daily-driver-v0.3.0-rc.1-fork1/deepseek-ai-dsh-session-persistence-0.3.0-rc.1-fork1.tgz"
+  "@deepseek-ai/dsh-agent": "https://github.com/TTTPOB/deepseek-harness/releases/download/daily-driver-v0.3.0-rc.1-fork2/deepseek-ai-dsh-agent-0.3.0-rc.1-fork1.tgz"
+  "@deepseek-ai/dsh-tools": "https://github.com/TTTPOB/deepseek-harness/releases/download/daily-driver-v0.3.0-rc.1-fork2/deepseek-ai-dsh-tools-0.3.0-rc.1-fork1.tgz"
+  "@deepseek-ai/dsh-tool-registry-ptc": "https://github.com/TTTPOB/deepseek-harness/releases/download/daily-driver-v0.3.0-rc.1-fork2/deepseek-ai-dsh-tool-registry-ptc-0.3.0-rc.1-fork1.tgz"
+
 allowBuilds:
   koffi: false
 
