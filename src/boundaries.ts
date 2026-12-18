@@ -31,35 +31,41 @@ function bodyBlocks(message: Message): string[] {
   return bodies.length > 0 ? bodies : blocks
 }
 
+// Only recommendations share this cap; submitted endpoints always use exhaustive matching.
+const searchBudget = () => ({ remaining: 96 })
+
 /** Prefer a real body block and search short unmodified substrings with endpoint semantics. */
-export function literalClue(surface: SurfaceCapture, index: number, maxChars = 160): LiteralClue {
+export function literalClue(surface: SurfaceCapture, index: number, maxChars = 160, budget = searchBudget()): LiteralClue {
   const message = surface.messages[index]
   if (message == null) return { role: null, text_excerpt: null, unique: false }
   const body = bodyBlocks(message)
   // Argument values are endpoints too; uniqueness below applies the same text-first rule as submission.
   const args = message.role === 'assistant' ? Array.from(argumentLeaves(message), leaf => leaf.text) : []
   const blocks = [...body, ...body.length > 1 ? [body.join('')] : [], ...args]
-  const unique = (text: string) => {
-    const matches = endpointMatches(surface, { text, role: message.role })
-    return text.length > 0 && matches.length === 1 && matches[0]!.index === index
-  }
-  for (const block of blocks) {
+  const tried = new Set<string>()
+  const lengths = new Set([48, 80, maxChars].filter(length => length <= maxChars))
+  search: for (const block of blocks) {
+    if (budget.remaining <= 0) break
     const chars = Array.from(block)
-    const lengths = [...new Set([48, 80, maxChars].filter(length => length <= maxChars))]
-    for (const length of lengths) {
-      const prefix = chars.slice(0, length).join('')
-      if (unique(prefix)) return { role: message.role, text_excerpt: prefix, unique: true }
+    const offsets = [0, -1, Math.floor(chars.length / 2)]
+    for (let i = 0; i < chars.length && offsets.length < 6; i++) {
+      if (chars[i] === '\n') offsets.push(i + 1)
     }
-    for (const length of lengths) {
-      // Try line starts and interior excerpts when the prefix is repeated.
-      const offsets = [...chars.flatMap((char, offset) => char === '\n' ? [offset + 1] : []), Math.floor(chars.length / 2), Math.max(0, chars.length - length)]
-      for (const offset of offsets) {
-        const text = chars.slice(offset, offset + length).join('')
-        if (unique(text)) return { role: message.role, text_excerpt: text, unique: true }
+    for (const offset of offsets) {
+      for (const length of lengths) {
+        if (tried.size >= 12 || budget.remaining <= 0) break search
+        const start = offset < 0 ? Math.max(0, chars.length - length) : offset
+        const text = chars.slice(start, start + length).join('')
+        if (!text || tried.has(text)) continue
+        tried.add(text)
+        budget.remaining--
+        const matches = endpointMatches(surface, { text, role: message.role }, 2)
+        if (matches.length === 1 && matches[0]!.index === index) return { role: message.role, text_excerpt: text, unique: true }
       }
     }
   }
-  return { role: message.role, text_excerpt: blocks.length === 0 ? null : Array.from(blocks[0]!).slice(0, maxChars).join(''), unique: false }
+  const first = blocks[0]
+  return { role: message.role, text_excerpt: first === undefined ? null : Array.from(first.slice(0, maxChars * 2)).slice(0, maxChars).join(''), unique: false }
 }
 
 function protectionClass(reasons: readonly ProtectionReason[]): ProtectionClass {
@@ -69,7 +75,7 @@ function protectionClass(reasons: readonly ProtectionReason[]): ProtectionClass 
 }
 
 /** Labels are local to this map; first/last clues delimit consecutive same-class nodes. */
-export function protectionGroups(surface: SurfaceCapture, protection: Protection, hideCurrentStep = false) {
+export function protectionGroups(surface: SurfaceCapture, protection: Protection, hideCurrentStep = false, budget = searchBudget()) {
   const groups: { label: string; classification: ProtectionClass; start: number; end: number; count: number; hasLatestTask: boolean }[] = []
   surface.seqs.forEach((seq, index) => {
     const reasons = protection.get(seq)
@@ -86,7 +92,7 @@ export function protectionGroups(surface: SurfaceCapture, protection: Protection
     ...group,
     text: `${group.label} ${group.classification} (${group.count} node${group.count === 1 ? '' : 's'}): `
       + (hideCurrentStep && group.classification === 'current_step' ? '[current Step content not shown]' : [group.start, ...(group.end === group.start ? [] : [group.end])].map(index => {
-        const clue = literalClue(surface, index, 80)
+        const clue = literalClue(surface, index, 80, budget)
         return `${clue.role ?? 'no role'} ${clue.text_excerpt === null ? '[no text block]' : JSON.stringify(clue.text_excerpt)}${clue.unique ? '' : ' [no unique short literal]'}`
       }).join(' → ')),
   }))
@@ -97,8 +103,9 @@ export function renderSurfaceMap(
   core: string, surface: SurfaceCapture, protection: Protection, session: Session, measurement: TokenMeasurement,
   fits: (text: string) => boolean, hideCurrentStep = false,
 ): string | undefined {
-  const groups = protectionGroups(surface, protection, hideCurrentStep)
-  const { ranges, unavailable } = selectableRanges(surface, protection, session, 0, surface.seqs.length - 1)
+  const budget = searchBudget()
+  const groups = protectionGroups(surface, protection, hideCurrentStep, budget)
+  const { ranges, unavailable } = selectableRanges(surface, protection, session, 0, surface.seqs.length - 1, budget)
   const tokens = new Map(measurement.nodes.map(node => [node.seq, node.tokens]))
   // Only passthrough instructions can be protected inside a selectable range; they stay and split the history.
   const measured = ranges.map(({ range, start, end }) => {
@@ -153,7 +160,7 @@ export function safeSplitRanges(surface: SurfaceCapture, protection: Protection,
 }
 
 /** Find historical spans using the same closure, balance and instruction cuts as preflight. */
-function selectableRanges(surface: SurfaceCapture, protection: Protection, session: Session, start: number, end: number) {
+function selectableRanges(surface: SurfaceCapture, protection: Protection, session: Session, start: number, end: number, budget = searchBudget()) {
   const expand = expandToolPairs(surface.messages)
   const safe = (left: number, right: number) => {
     const expanded = expand(left, right)
@@ -164,8 +171,9 @@ function selectableRanges(surface: SurfaceCapture, protection: Protection, sessi
   const ranges: { range: [TextEndpoint, TextEndpoint]; start: number; end: number }[] = []
   const endpoint = (first: number, last: number, stride: 1 | -1) => {
     for (let index = first; stride * (last - index) >= 0; index += stride) {
+      if (budget.remaining <= 0) return undefined
       if (protection.has(surface.seqs[index]!)) continue
-      const { role, text_excerpt, unique } = literalClue(surface, index)
+      const { role, text_excerpt, unique } = literalClue(surface, index, 160, budget)
       if (unique && role !== null && text_excerpt !== null) return { index, endpoint: { role, text: text_excerpt } }
     }
     return undefined
@@ -182,12 +190,16 @@ function selectableRanges(surface: SurfaceCapture, protection: Protection, sessi
       index = next.end + 1
     }
     const left = endpoint(first, index - 1, 1)
-    const right = endpoint(index - 1, first, -1)
+    const right = left && endpoint(index - 1, first, -1)
     if (left === undefined || right === undefined) { unavailable++; continue }
     const expanded = safe(left.index, right.index)
     if (expanded === undefined) { unavailable++; continue }
     ranges.push({ range: [left.endpoint, right.endpoint], start: expanded.start, end: expanded.end })
   }
-  return { ranges,
-    unavailable: unavailable > 0 ? `${unavailable} fragment(s) have no unique selectable endpoints` : ranges.length === 0 ? 'No fragment fits protection and complete balanced tool spans' : undefined }
+  if (unavailable > 0) {
+    const reason = budget.remaining <= 0 ? 'Endpoint search budget reached; some fragments omitted'
+      : `${unavailable} fragment(s) have no unique selectable endpoints`
+    return { ranges, unavailable: reason }
+  }
+  return { ranges, unavailable: ranges.length === 0 ? 'No fragment fits protection and complete balanced tool spans' : undefined }
 }

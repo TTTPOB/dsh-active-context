@@ -75,22 +75,24 @@ export function* argumentLeaves(message: Message): Generator<{ tool: string; tex
 }
 
 /** Prefer joined eligible message text; only zero text hits allow decoded assistant argument values. */
-export function endpointMatches(surface: SurfaceCapture, endpoint: TextEndpoint): EndpointMatch[] {
+export function endpointMatches(surface: SurfaceCapture, endpoint: TextEndpoint, limit = Infinity): EndpointMatch[] {
   const matches: EndpointMatch[] = []
-  surface.messages.forEach((message, index) => {
-    if (message == null || (endpoint.role !== undefined && message.role !== endpoint.role)) return
+  for (const [index, message] of surface.messages.entries()) {
+    if (message == null || (endpoint.role !== undefined && message.role !== endpoint.role)) continue
     const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
     if (text.includes(endpoint.text) && isEndpointCandidate(surface, index)) matches.push({ index, role: message.role, text })
-  })
+    if (matches.length >= limit) return matches
+  }
   if (matches.length > 0 || (endpoint.role !== undefined && endpoint.role !== 'assistant')) return matches
-  surface.messages.forEach((message, index) => {
-    if (message?.role !== 'assistant' || !isEndpointCandidate(surface, index)) return
+  for (const [index, message] of surface.messages.entries()) {
+    if (message?.role !== 'assistant' || !isEndpointCandidate(surface, index)) continue
     for (const leaf of argumentLeaves(message)) {
       if (!leaf.text.includes(endpoint.text)) continue
       matches.push({ index, role: message.role, text: leaf.text, argument: { tool: leaf.tool, path: leaf.path } })
-      return
+      if (matches.length >= limit) return matches
+      break
     }
-  })
+  }
   return matches
 }
 
